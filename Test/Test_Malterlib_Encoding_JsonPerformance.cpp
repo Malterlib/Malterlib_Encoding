@@ -98,6 +98,21 @@ namespace
 	using namespace NMib::NEncoding;
 	using namespace NMib::NStr;
 
+	struct CJsonUnsignedAsSignedPerformanceParseContext : public NJson::CParseContext
+	{
+		static constexpr bool mc_bUnsignedIntegersAsSigned = true;
+	};
+
+	struct CJsonOutOfRangeAsFloatPerformanceParseContext : public NJson::CParseContext
+	{
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
+	};
+
+	struct CJson5OutOfRangeAsFloatPerformanceParseContext : public NJson::CJson5ParseContext
+	{
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
+	};
+
 	struct CJsonPerformance_Tests : public NTest::CTest
 	{
 		void f_DoTests();
@@ -115,12 +130,14 @@ namespace
 		void fp_TestGenerate(CStr const &_Description, NFunction::TCFunction<CStr ()> const &_fGenerateJson, bool _bFloat);
 		template <bool tf_bDoCalculation>
 		void fp_TestParse(CStr const &_Description);
+		void fp_TestParseOutOfRangeIntegers();
 	};
 
 	void CJsonPerformance_Tests::f_DoTests()
 	{
 		fp_TestParse<false>("Parse");
 		fp_TestParse<true>("Parse Calculate");
+		fp_TestParseOutOfRangeIntegers();
 		fp_TestGenerate
 			(
 				"Generate Float"
@@ -1570,6 +1587,174 @@ namespace
 				DMibExpect(MalterlibEYamlBlockResult, ==, ExpectedAverage);
 				DMibExpect(MalterlibEYamlPreBlockResult, ==, ExpectedAverage);
 			}
+		};
+	}
+
+	void CJsonPerformance_Tests::fp_TestParseOutOfRangeIntegers()
+	{
+		DMibTestSuite(CTestCategory("Parse Out Of Range Integers") << CTestGroup("Performance"))
+		{
+			CTestPerformance PerfTotal(0.75, false);
+			umint nIterations = 11;
+
+			auto &Random = NMisc::fg_Random();
+
+			// Digits of integers above uint64, written once as integers and once as floats with the same digits
+			NContainer::TCVector<CStr> OutOfRangeDigits;
+			for (umint iValue = 0; iValue < mc_ArrayLength; ++iValue)
+			{
+				CStr Digits = CStr::fs_ToStr(1 + Random.f_GetValue<uint32>() % 9);
+				umint nDigits = 21 + Random.f_GetValue<uint32>() % 5;
+				for (umint iDigit = 1; iDigit < nDigits; ++iDigit)
+					Digits += CStr::fs_ToStr(Random.f_GetValue<uint32>() % 10);
+				OutOfRangeDigits.f_Insert(fg_Move(Digits));
+			}
+
+			auto fJoin = [&](auto &&_fValue) -> CStr
+				{
+					CStr Json = "[";
+					for (umint iValue = 0; iValue < mc_ArrayLength; ++iValue)
+					{
+						if (iValue)
+							Json += ",";
+						Json += _fValue(iValue);
+					}
+					Json += "]";
+					return Json;
+				}
+			;
+
+			// Integers of 100 to 300 digits, below the largest fp64
+			CStr OutOfRangeLongJson = fJoin
+				(
+					[&](umint _iValue) -> CStr
+					{
+						CStr Digits = CStr::fs_ToStr(1 + Random.f_GetValue<uint32>() % 9);
+						umint nDigits = 100 + Random.f_GetValue<uint32>() % 201;
+						for (umint iDigit = 1; iDigit < nDigits; ++iDigit)
+							Digits += CStr::fs_ToStr(Random.f_GetValue<uint32>() % 10);
+						return Digits;
+					}
+				)
+			;
+			CStr Int64Json = fJoin
+				(
+					[&](umint _iValue) -> CStr
+					{
+						return CStr::fs_ToStr(Random.f_GetValue<uint64>() >> 1);
+					}
+				)
+			;
+			CStr UnsignedJson = fJoin
+				(
+					[&](umint _iValue) -> CStr
+					{
+						return CStr::fs_ToStr(Random.f_GetValue<uint64>() | (uint64(1) << 63));
+					}
+				)
+			;
+			CStr OutOfRangeJson = fJoin
+				(
+					[&](umint _iValue) -> CStr
+					{
+						return OutOfRangeDigits[_iValue];
+					}
+				)
+			;
+			CStr FloatJson = fJoin
+				(
+					[&](umint _iValue) -> CStr
+					{
+						return OutOfRangeDigits[_iValue] + ".0";
+					}
+				)
+			;
+			CStr HexOutOfRangeJson = fJoin
+				(
+					[&](umint _iValue) -> CStr
+					{
+						return CStr::CFormat("0x{nfh}{nfh}") << (1 + Random.f_GetValue<uint32>() % 0xffff) << fg_Max(Random.f_GetValue<uint64>(), uint64(1) << 60);
+					}
+				)
+			;
+
+			auto fMeasure = [&](ch8 const *_pName, auto &&_fParse)
+				{
+					CTestPerformanceMeasure Measure(_pName);
+					umint nValues = 0;
+					for (umint iIteration = 0; iIteration < nIterations; ++iIteration)
+					{
+						Measure.f_Start();
+						[&]() inline_never
+						{
+							nValues = _fParse().f_Array().f_GetLen();
+						}
+						();
+						Measure.f_Stop(mc_ArrayLength);
+					}
+					PerfTotal.f_Add(Measure);
+
+					DMibTestPath(_pName);
+					DMibExpect(nValues, ==, mc_ArrayLength);
+				}
+			;
+
+			fMeasure
+				(
+					"MibInt64"
+					, [&]
+					{
+						return NEncoding::CJsonSorted::fs_FromString(Int64Json);
+					}
+				)
+			;
+			fMeasure
+				(
+					"MibFloat"
+					, [&]
+					{
+						return NEncoding::CJsonSorted::fs_FromString(FloatJson);
+					}
+				)
+			;
+			fMeasure
+				(
+					"MibUnsigned"
+					, [&]
+					{
+						return NEncoding::CJsonSorted::fs_FromString<CJsonUnsignedAsSignedPerformanceParseContext>(UnsignedJson);
+					}
+				)
+			;
+			fMeasure
+				(
+					"MibOutOfRange"
+					, [&]
+					{
+						return NEncoding::CJsonSorted::fs_FromString<CJsonOutOfRangeAsFloatPerformanceParseContext>(OutOfRangeJson);
+					}
+				)
+			;
+			fMeasure
+				(
+					"MibOutOfRangeLong"
+					, [&]
+					{
+						return NEncoding::CJsonSorted::fs_FromString<CJsonOutOfRangeAsFloatPerformanceParseContext>(OutOfRangeLongJson);
+					}
+				)
+			;
+			fMeasure
+				(
+					"MibHexOutOfRange"
+					, [&]
+					{
+						return NEncoding::CJsonSorted::fs_FromString<CJson5OutOfRangeAsFloatPerformanceParseContext>(HexOutOfRangeJson);
+					}
+				)
+			;
+
+			DMibExpectTrue(PerfTotal);
 		};
 	}
 

@@ -322,6 +322,16 @@ NStr::CStr ColoredJson = Json.f_ToStringColored(EAnsiEncodingFlag_AllFeatures);
 - The module uses custom memory management with Malterlib allocators
 - All string operations use `NStr::CStr` instead of `std::string`
 - JSON parsing supports various dialects through `EJsonDialectFlag`
+- Integers that don't fit in `int64` are a parse error. For JSON you don't control, derive a parse context from the one
+  the parser you use now passes to `fs_FromString<tf_CParseContext>`, and call `fs_FromString<tf_CParseContext>` with
+  it, so the dialect, the EJSON decoding of `$date` and the other extended types, and the comments that `WithComments`
+  types record all stay the same. The `fs_FromString*` functions in `Malterlib_Encoding_Json_Parse.hpp` and
+  `Malterlib_Encoding_EJson_Parse.hpp` show which context each parser uses, such as `CJson5RecordingParseContext` for
+  JSON5 with comments. `mc_bUnsignedIntegersAsSigned` keeps integers that fit in `uint64` as the `int64` with the same
+  bits, also inside EJSON's extended types, so a `$date` accepts Unix milliseconds up to the largest `uint64`, and
+  `mc_bOutOfRangeIntegersAsFloat` turns the integers that are still out of range into the nearest `fp64`. Integers that
+  round to infinity are still an error, unless the dialect allows infinity (JSON5 or
+  `EJsonDialectFlag_AllowInvalidFloat`)
 - Binary streams support Base64 encoding transparently
 - Thread safety is not guaranteed for individual JSON objects - use appropriate locking or `CSimpleJsonDatabase` for concurrent access
 - Performance comparison tests against external libraries are available when enabled

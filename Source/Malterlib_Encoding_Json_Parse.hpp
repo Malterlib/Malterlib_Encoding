@@ -1187,6 +1187,36 @@ namespace NMib::NEncoding::NJson
 			++pParse;
 		}
 
+		auto fStoreOutOfRangeInteger = [&](bool _bFitsUnsigned, uint64 _Magnitude, auto &&_fStoreFloat) -> bool
+			{
+				if constexpr (tf_CParseContext::mc_bUnsignedIntegersAsSigned)
+				{
+					if (_bFitsUnsigned && !bNegative)
+					{
+						o_Value = int64(_Magnitude);
+						return true;
+					}
+				}
+
+				if constexpr (tf_CParseContext::mc_bOutOfRangeIntegersAsFloat)
+					return _fStoreFloat();
+				else
+					return fReject("Number out of range");
+			}
+		;
+
+		auto fStoreFloat = [&](fp64 _Value) -> bool
+			{
+				if constexpr (!tf_CParseContext::mc_bAllowSignAndSpecial)
+				{
+					if (_Value.f_IsInvalid() && !(_Context.m_Flags & EJsonDialectFlag_AllowInvalidFloat))
+						return fReject("Invalid float value");
+				}
+				o_Value = _Value;
+				return true;
+			}
+		;
+
 		if (*pParse == '.')
 		{
 			if constexpr (!tf_CParseContext::mc_bAllowLeadingDecimal)
@@ -1204,14 +1234,28 @@ namespace NMib::NEncoding::NJson
 				return fReject("Hex literal must contain at least one digit");
 
 			uint64 Number = 0;
+			[[maybe_unused]] bool bBeyondUnsigned = false;
+			[[maybe_unused]] uint64 nBeyondBits = 0; // Raw buffers can hold enough hex digits to overflow a 32-bit count of their bits
+			[[maybe_unused]] bool bNonZeroBeyond = false;
 			while (fg_IsJsonHexDigit(*pParse))
 			{
 				auto Digit = uint64(fg_JsonHexValue(*pParse));
 
-				if (Number > (TCLimitsInt<uint64>::mc_Max - Digit) / 16)
-					return fReject("Number out of range");
+				if (bBeyondUnsigned || Number > (TCLimitsInt<uint64>::mc_Max - Digit) / 16)
+				{
+					if constexpr (tf_CParseContext::mc_bOutOfRangeIntegersAsFloat)
+					{
+						// Number is at least 2^60 here, so the digits it can't hold only scale it and decide the rounding
+						bBeyondUnsigned = true;
+						nBeyondBits += 4;
+						bNonZeroBeyond = bNonZeroBeyond || Digit != 0;
+					}
+					else
+						return fReject("Number out of range");
+				}
+				else
+					Number = Number * 16 + Digit;
 
-				Number = Number * 16 + Digit;
 				++pParse;
 			}
 
@@ -1225,8 +1269,25 @@ namespace NMib::NEncoding::NJson
 
 			constexpr uint64 c_MaxPositive = uint64(TCLimitsInt<int64>::mc_Max);
 			constexpr uint64 c_MaxNegative = c_MaxPositive + 1;
-			if ((!bNegative && Number > c_MaxPositive) || (bNegative && Number > c_MaxNegative))
-				return fReject("Number out of range");
+			if (bBeyondUnsigned || (!bNegative && Number > c_MaxPositive) || (bNegative && Number > c_MaxNegative))
+			{
+				bool bStored = fStoreOutOfRangeInteger
+					(
+						!bBeyondUnsigned
+						, Number
+						, [&]() -> bool
+						{
+							fp64 Magnitude = fg_JsonIntegerSignificandToFloat(Number, bNonZeroBeyond, nBeyondBits);
+							return fStoreFloat(bNegative ? -Magnitude : Magnitude);
+						}
+					)
+				;
+				if (!bStored)
+					return false;
+
+				o_pParse = pParse;
+				return true;
+			}
 
 			o_pParse = pParse;
 			if (bNegative)
@@ -1298,25 +1359,36 @@ namespace NMib::NEncoding::NJson
 		NStr::CStrPtr NumberString;
 		NumberString.f_SetConstPtr((ch8 const *)pStart, pParse - pStart);
 		o_pParse = pParse;
-		if (!bHasFraction && !bHasExponent)
-		{
-			int64 IntegerValue = 0;
-			if (!fg_TryParseJsonDecimalInteger(pStart, pParse, bNegative, IntegerValue))
-				return fReject("Number out of range");
 
+		if (bHasFraction || bHasExponent)
+			return fStoreFloat(NumberString.f_ToFloat(fp64::fs_SNan()));
+
+		int64 IntegerValue = 0;
+		if (fg_TryParseJsonDecimalInteger(pStart, pParse, bNegative, IntegerValue))
+		{
 			o_Value = IntegerValue;
+			return true;
+		}
+
+		if constexpr (tf_CParseContext::mc_bUnsignedIntegersAsSigned || tf_CParseContext::mc_bOutOfRangeIntegersAsFloat)
+		{
+			uint64 Magnitude = 0;
+			bool bFitsUnsigned = fg_TryParseJsonDecimalMagnitude(pStart, pParse, Magnitude);
+			return fStoreOutOfRangeInteger
+				(
+					bFitsUnsigned
+					, Magnitude
+					, [&]() -> bool
+					{
+						// Rounds to the nearest fp64, which parsing the text as a float doesn't always do
+						fp64 FloatMagnitude = fg_JsonDecimalMagnitudeToFloat(pStart, pParse);
+						return fStoreFloat(bNegative ? -FloatMagnitude : FloatMagnitude);
+					}
+				)
+			;
 		}
 		else
-		{
-			auto FloatValue = NumberString.f_ToFloat(fp64::fs_SNan());
-			if constexpr (!tf_CParseContext::mc_bAllowSignAndSpecial)
-			{
-				if (FloatValue.f_IsInvalid() && !(_Context.m_Flags & EJsonDialectFlag_AllowInvalidFloat))
-					return fReject("Invalid float value");
-			}
-			o_Value = FloatValue;
-		}
-		return true;
+			return fReject("Number out of range");
 	}
 
 	template <typename tf_COutValue, typename tf_CParseContext>

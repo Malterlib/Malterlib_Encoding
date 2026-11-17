@@ -62,6 +62,8 @@ namespace NMib::NEncoding::NJson
 		static constexpr bool mc_bAllowDuplicateKeys = true;
 		static constexpr bool mc_bRecordStringMap = false;
 		static constexpr bool mc_bConvertNullToSpace = false;
+		static constexpr bool mc_bUnsignedIntegersAsSigned = false;  // Integers above int64 that fit in uint64 become the int64 with the same bits
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = false; // Rounds out-of-range integers to the nearest fp64 unless mc_bUnsignedIntegersAsSigned handles them
 		static inline constexpr ch8 mc_AllowedControlCharacters[] = "";
 		static inline constexpr ch8 mc_AllowedKeyWithoutQuoteCharacters[] = "$_";
 		static inline constexpr ch8 mc_ConstantEndCharacters[] = ",}]";
@@ -176,6 +178,11 @@ namespace NMib::NEncoding::NJson
 	bool fg_IsJsonWhiteSpace(uch8 const *_pParse);
 	template <typename tf_CParseContext>
 	void fg_ParseJsonWhiteSpace(uch8 const * &o_pParse);
+
+	bool fg_TryParseJsonDecimalMagnitude(uch8 const *_pStart, uch8 const *_pEnd, uint64 &o_Magnitude) noexcept;
+	fp64 fg_JsonIntegerSignificandToFloat(uint64 _Significand, bool _bNonZeroBelow, uint64 _Exponent) noexcept;
+	fp64 fg_JsonDecimalMagnitudeToFloat(uch8 const *_pStart, uch8 const *_pEnd) noexcept;
+
 	template <typename tf_CParseContext>
 	NStr::CParseLocation fg_GetJsonParseLocation(tf_CParseContext const &_Context, uch8 const *_pParse);
 	template <typename tf_CParseContext>

@@ -8,6 +8,8 @@
 #include <Mib/Stream/ByteVector>
 #include "Test_Malterlib_Encoding_JsonShared.h"
 
+#include <cfenv>
+
 namespace
 {
 	using namespace NMib;
@@ -42,6 +44,44 @@ namespace
 	struct CJson5ConvertNullToSpace : public CJson5ParseContext
 	{
 		static constexpr bool mc_bConvertNullToSpace = true;
+	};
+
+	struct CJsonUnsignedAsSignedParseContext : public NJson::CParseContext
+	{
+		static constexpr bool mc_bUnsignedIntegersAsSigned = true;
+	};
+
+	struct CJsonOutOfRangeAsFloatParseContext : public NJson::CParseContext
+	{
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
+	};
+
+	struct CJsonOutOfRangeIntegersParseContext : public NJson::CParseContext
+	{
+		static constexpr bool mc_bUnsignedIntegersAsSigned = true;
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
+	};
+
+	struct CJsonHexOutOfRangeAsFloatParseContext : public NJson::CParseContext
+	{
+		static constexpr bool mc_bAllowHexNumbers = true;
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
+	};
+
+	struct CJson5UnsignedAsSignedParseContext : public CJson5ParseContext
+	{
+		static constexpr bool mc_bUnsignedIntegersAsSigned = true;
+	};
+
+	struct CJson5OutOfRangeAsFloatParseContext : public CJson5ParseContext
+	{
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
+	};
+
+	struct CJson5OutOfRangeIntegersParseContext : public CJson5ParseContext
+	{
+		static constexpr bool mc_bUnsignedIntegersAsSigned = true;
+		static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
 	};
 
 	struct CJson_Tests : public NTest::CTest
@@ -616,6 +656,190 @@ namespace
 			fs_ExpectParseError<CJsonExtendedWhitespaceOnlyParseContext>("ExtendedWhitespaceOnlyComment", "// comment\n{}", "Invalid literal starting with: // c", 1, 1, 0);
 			auto ExtendedEscapesOnlyJson = CJsonOrdered::fs_FromString<CJsonExtendedEscapesOnlyParseContext>("{\"a\":\"before" "\xE2" "\x80" "\xA8" "after\"}");
 			DMibExpect(ExtendedEscapesOnlyJson["a"].f_String(), ==, "before" "\xE2" "\x80" "\xA8" "after");
+		};
+		DMibTestSuite("Out Of Range Integers")
+		{
+			{
+				DMibTestPath("Default");
+				fs_ExpectParseError<NJson::CParseContext>("DefaultDecimalOverflow", "{\"a\":9223372036854775808}", "Number out of range", 1, 6, 5);
+				fs_ExpectParseError<NJson::CParseContext>("DefaultUnsignedMax", "{\"a\":18446744073709551615}", "Number out of range", 1, 6, 5);
+			}
+			{
+				DMibTestPath("Unsigned as signed");
+				auto Json = CJsonOrdered::fs_FromString<CJsonUnsignedAsSignedParseContext>
+					(
+						"{\"max\":9223372036854775807,\"above\":9223372036854775808,\"unsignedMax\":18446744073709551615,\"min\":-9223372036854775808}"
+					)
+				;
+				DMibExpect(Json["max"].f_Integer(), ==, TCLimitsInt<int64>::mc_Max);
+				DMibExpect(Json["above"].f_Integer(), ==, TCLimitsInt<int64>::mc_Min);
+				DMibExpect(Json["unsignedMax"].f_Integer(), ==, int64(-1));
+				DMibExpect(Json["min"].f_Integer(), ==, TCLimitsInt<int64>::mc_Min);
+				fs_ExpectParseError<CJsonUnsignedAsSignedParseContext>("UnsignedAsSignedBeyondUnsigned", "{\"a\":18446744073709551616}", "Number out of range", 1, 6, 5);
+				fs_ExpectParseError<CJsonUnsignedAsSignedParseContext>("UnsignedAsSignedNegative", "{\"a\":-9223372036854775809}", "Number out of range", 1, 6, 5);
+			}
+			{
+				DMibTestPath("Float");
+				auto Json = CJsonOrdered::fs_FromString<CJsonOutOfRangeAsFloatParseContext>
+					(
+						"{\"max\":9223372036854775807,\"unsignedMax\":18446744073709551615,\"negative\":-9223372036854775809,\"large\":100000000000000000000}"
+					)
+				;
+				DMibExpect(Json["max"].f_Integer(), ==, TCLimitsInt<int64>::mc_Max);
+				DMibExpectTrue(Json["unsignedMax"].f_IsFloat());
+				DMibExpect(Json["unsignedMax"].f_Float(), ==, 18446744073709551615.0);
+				DMibExpect(Json["negative"].f_Float(), ==, -9223372036854775809.0);
+				DMibExpect(Json["large"].f_Float(), ==, 1e20);
+			}
+			{
+				DMibTestPath("Unsigned as signed and float");
+				auto Json = CJsonOrdered::fs_FromString<CJsonOutOfRangeIntegersParseContext>
+					(
+						"{\"unsignedMax\":18446744073709551615,\"beyondUnsigned\":18446744073709551616,\"negative\":-9223372036854775809}"
+					)
+				;
+				DMibExpect(Json["unsignedMax"].f_Integer(), ==, int64(-1));
+				DMibExpect(Json["beyondUnsigned"].f_Float(), ==, 18446744073709551616.0);
+				DMibExpect(Json["negative"].f_Float(), ==, -9223372036854775809.0);
+			}
+			{
+				DMibTestPath("Hex");
+				auto SignedJson = CJsonOrdered::fs_FromString<CJson5UnsignedAsSignedParseContext>("{a: 0xFFFFFFFFFFFFFFFF, b: 0x8000000000000000}");
+				DMibExpect(SignedJson["a"].f_Integer(), ==, int64(-1));
+				DMibExpect(SignedJson["b"].f_Integer(), ==, TCLimitsInt<int64>::mc_Min);
+				fs_ExpectParseError<CJson5UnsignedAsSignedParseContext>("HexBeyondUnsigned", "{a: 0x10000000000000000}", "Number out of range", 1, 5, 4);
+				fs_ExpectParseError<CJson5UnsignedAsSignedParseContext>("HexNegative", "{a: -0x8000000000000001}", "Number out of range", 1, 5, 4);
+
+				auto FloatJson = CJsonOrdered::fs_FromString<CJson5OutOfRangeAsFloatParseContext>("{a: 0xFFFFFFFFFFFFFFFF, b: -0x8000000000000001}");
+				DMibExpect(FloatJson["a"].f_Float(), ==, 18446744073709551615.0);
+				DMibExpect(FloatJson["b"].f_Float(), ==, -9223372036854775809.0);
+
+				auto BothJson = CJsonOrdered::fs_FromString<CJson5OutOfRangeIntegersParseContext>("{a: 0xFFFFFFFFFFFFFFFF, b: 0x10000000000000000, c: 0x100000000000000000000}");
+				DMibExpect(BothJson["a"].f_Integer(), ==, int64(-1));
+				DMibExpect(BothJson["b"].f_Float(), ==, 18446744073709551616.0);
+				DMibExpect(BothJson["c"].f_Float(), ==, 1208925819614629174706176.0);
+			}
+			{
+				DMibTestPath("Correctly rounded");
+				auto Json = CJsonOrdered::fs_FromString<CJsonOutOfRangeAsFloatParseContext>
+					(
+						"{\"exact\":18446744073709559808,\"twoPow83\":9671406556917033397649408,\"tenPow25\":10000000000000000000000000"
+						",\"tieToEven\":18446744073709553664,\"aboveTie\":18446744073709553665,\"tieToOdd\":18446744073709557760"
+						",\"negative\":-18446744073709553665}"
+					)
+				;
+				DMibExpect(Json["exact"].f_Float(), ==, 18446744073709559808.0);
+				DMibExpect(Json["twoPow83"].f_Float(), ==, 9671406556917033397649408.0);
+				DMibExpect(Json["tenPow25"].f_Float(), ==, 1e25);
+				DMibExpect(Json["tieToEven"].f_Float(), ==, 18446744073709551616.0);
+				DMibExpect(Json["aboveTie"].f_Float(), ==, 18446744073709555712.0);
+				DMibExpect(Json["tieToOdd"].f_Float(), ==, 18446744073709559808.0);
+				DMibExpect(Json["negative"].f_Float(), ==, -18446744073709555712.0);
+
+				auto HexJson = CJsonOrdered::fs_FromString<CJson5OutOfRangeAsFloatParseContext>
+					(
+						"{aboveTie: 0x10000000000000801, tieToEven: 0x10000000000000800, tieToOdd: 0x10000000000001800, exact: 0x100000000000020000}"
+					)
+				;
+				DMibExpect(HexJson["aboveTie"].f_Float(), ==, 18446744073709555712.0);
+				DMibExpect(HexJson["tieToEven"].f_Float(), ==, 18446744073709551616.0);
+				DMibExpect(HexJson["tieToOdd"].f_Float(), ==, 18446744073709559808.0);
+				DMibExpect(HexJson["exact"].f_Float(), ==, 295147905179352956928.0);
+			}
+			{
+				using namespace NStr;
+
+				DMibTestPath("Float range");
+				CStr MaxFloat =
+					"1797693134862315708145274237317043567980705675258449965989174768031572607800285387605895586327668781715404589535143824642"
+					"3432132688946418276846754670353751698604991057655128207624549009038932894407586850845513394230458323690322294816580855933"
+					"212334827479782620414472316873817718091929988125040402618412485836"
+					"8"
+				;
+				CStr BelowHalfAboveMax =
+					"1797693134862315807937289714053034150799341327100378269361737789804449682927647509466490179775872070963302864166928879109"
+					"4655554785194040263065748867150582068190890200070838367627385484581771153176447573027006985557136695962284291481986083493"
+					"647529271907416844436551070434271155969950809304288017790417449779"
+					"1"
+				;
+				CStr HalfAboveMax =
+					"1797693134862315807937289714053034150799341327100378269361737789804449682927647509466490179775872070963302864166928879109"
+					"4655554785194040263065748867150582068190890200070838367627385484581771153176447573027006985557136695962284291481986083493"
+					"647529271907416844436551070434271155969950809304288017790417449779"
+					"2"
+				;
+				CStr HugeHex = "0x1";
+				for (umint iZero = 0; iZero < 256; ++iZero)
+					HugeHex += "0";
+
+				auto Json = CJsonOrdered::fs_FromString<CJsonOutOfRangeAsFloatParseContext>
+					(
+						"{{\"max\":{},\"belowHalfAboveMax\":{},\"negativeMax\":-{}}"_f << MaxFloat << BelowHalfAboveMax << MaxFloat
+					)
+				;
+				DMibExpect(Json["max"].f_Float(), ==, fp64::fs_LimitMax());
+				DMibExpect(Json["belowHalfAboveMax"].f_Float(), ==, fp64::fs_LimitMax());
+				DMibExpect(Json["negativeMax"].f_Float(), ==, -fp64::fs_LimitMax());
+
+				fs_ExpectParseError<CJsonOutOfRangeAsFloatParseContext>("DecimalBeyondFloat", "{{\"a\":{}}"_f << HalfAboveMax, "Invalid float value", 1, 6, 5);
+				fs_ExpectParseError<CJsonHexOutOfRangeAsFloatParseContext>("HexBeyondFloat", "{{\"a\":{}}"_f << HugeHex, "Invalid float value", 1, 6, 5);
+				fs_ExpectParseError<CJsonHexOutOfRangeAsFloatParseContext>("NegativeHexBeyondFloat", "{{\"a\":-{}}"_f << HugeHex, "Invalid float value", 1, 6, 5);
+
+				auto InvalidFloatJson = CJsonOrdered::fs_FromString<CJsonHexOutOfRangeAsFloatParseContext>
+					(
+						"{{\"decimal\":{},\"hex\":{},\"negativeHex\":-{}}"_f << HalfAboveMax << HugeHex << HugeHex
+						, {}
+						, EJsonDialectFlag_AllowInvalidFloat
+					)
+				;
+				DMibExpect(InvalidFloatJson["decimal"].f_Float(), ==, fp64::fs_Inf());
+				DMibExpect(InvalidFloatJson["hex"].f_Float(), ==, fp64::fs_Inf());
+				DMibExpect(InvalidFloatJson["negativeHex"].f_Float(), ==, -fp64::fs_Inf());
+
+				auto Json5 = CJsonOrdered::fs_FromString<CJson5OutOfRangeAsFloatParseContext>("{{a: {}}"_f << HugeHex);
+				DMibExpect(Json5["a"].f_Float(), ==, fp64::fs_Inf());
+			}
+			{
+				DMibTestPath("Rounding mode");
+				NStr::CStr HugeHex = "{\"a\":0x1";
+				for (umint iZero = 0; iZero < 256; ++iZero)
+					HugeHex += "0";
+				HugeHex += "}";
+
+				struct CRoundingMode
+				{
+					int m_Mode;
+					ch8 const *m_pName;
+				};
+
+				for (auto const &RoundingMode : {CRoundingMode{FE_UPWARD, "Upward"}, CRoundingMode{FE_DOWNWARD, "Downward"}, CRoundingMode{FE_TOWARDZERO, "TowardZero"}})
+				{
+					DMibTestPath(RoundingMode.m_pName);
+					CJsonOrdered Json;
+					CJsonOrdered HexJson;
+					{
+						int PreviousMode = std::fegetround();
+						DMibAssert(std::fesetround(RoundingMode.m_Mode), ==, 0);
+						auto RestoreMode = g_OnScopeExit / [&]
+							{
+								std::fesetround(PreviousMode);
+							}
+						;
+
+						Json = CJsonOrdered::fs_FromString<CJsonOutOfRangeAsFloatParseContext>
+							(
+								"{\"aboveTie\":18446744073709553665,\"belowTie\":9223372036854775809,\"negative\":-18446744073709553665}"
+							)
+						;
+						HexJson = CJsonOrdered::fs_FromString<CJson5OutOfRangeAsFloatParseContext>("{aboveTie: 0x10000000000000801}");
+						fs_ExpectParseError<CJsonHexOutOfRangeAsFloatParseContext>("HexBeyondFloat", HugeHex, "Invalid float value", 1, 6, 5);
+					}
+					DMibExpect(Json["aboveTie"].f_Float(), ==, 18446744073709555712.0);
+					DMibExpect(Json["belowTie"].f_Float(), ==, 9223372036854775808.0);
+					DMibExpect(Json["negative"].f_Float(), ==, -18446744073709555712.0);
+					DMibExpect(HexJson["aboveTie"].f_Float(), ==, 18446744073709555712.0);
+				}
+			}
 		};
 		DMibTestSuite("Comments")
 		{
