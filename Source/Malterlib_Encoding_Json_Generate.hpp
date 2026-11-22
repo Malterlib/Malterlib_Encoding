@@ -17,17 +17,27 @@ namespace NMib::NEncoding::NJson
 			o_String.f_AddString(_pPrettySeparator, SeparatorLength);
 	}
 
+	// When tf_bAddQuotes is false, o_String must end with the opening quote.
 	template <ch8 tf_QuoteCharacter, typename tf_CParseContext, bool tf_bAddQuotes, typename tf_CStr, typename tf_CSourceString>
 	static void fg_GenerateJsonString(tf_CStr &o_String, tf_CSourceString const &_Value)
 	{
+		umint iQuote = o_String.f_GetStrLen();
+		if constexpr (!tf_bAddQuotes)
+			--iQuote;
+
+		fg_GenerateJsonString<tf_QuoteCharacter, tf_CParseContext, tf_bAddQuotes>(o_String, _Value, iQuote);
+	}
+
+	// Multiline continuations align with the opening quote at offset _iQuote in o_String.
+	template <ch8 tf_QuoteCharacter, typename tf_CParseContext, bool tf_bAddQuotes, typename tf_CStr, typename tf_CSourceString>
+	static void fg_GenerateJsonString(tf_CStr &o_String, tf_CSourceString const &_Value, umint _iQuote)
+	{
 		using namespace NStr;
 
-		umint StartOfLine = o_String.f_GetStrLen();
+		umint const StartOfLine = _iQuote;
 
 		if constexpr (tf_bAddQuotes)
 			o_String += tf_QuoteCharacter;
-		else
-			--StartOfLine;
 
 		ch8 const *pParse = _Value;
 
