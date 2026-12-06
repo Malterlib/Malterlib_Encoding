@@ -768,20 +768,13 @@ namespace NMib::NEncoding::NYaml
 				{
 					if (_Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_Literal || _Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_Folded)
 					{
-						NStr::CFStr128 ScalarText;
+						NStr::CFStr512 ScalarText;
 						if (_Value.f_IsNull())
 							ScalarText = "null";
 						else if (_Value.f_IsInteger())
 							ScalarText = NStr::CFStr128::fs_ToStr(_Value.f_Integer());
 						else if (_Value.f_IsFloat())
-						{
-							if (_Value.f_Float().f_IsInfinity())
-								ScalarText = _Value.f_Float().f_GetSign() < 0 ? "-.inf" : ".inf";
-							else if (_Value.f_Float().f_IsNan())
-								ScalarText = ".nan";
-							else
-								ScalarText = NStr::CFStr128::fs_ToStr(_Value.f_Float());
-						}
+							ScalarText = fg_YamlFloatText(_Value.f_Float(), _Flags);
 						else if (_Value.f_IsBoolean())
 							ScalarText = _Value.f_Boolean() ? "true" : "false";
 
@@ -825,21 +818,14 @@ namespace NMib::NEncoding::NYaml
 			{
 				if (_Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_Literal || _Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_Folded)
 				{
-					NStr::CFStr128 ScalarText;
+					NStr::CFStr512 ScalarText;
 
 					if (_Value.f_IsNull())
 						ScalarText = "null";
 					else if (_Value.f_IsInteger())
 						ScalarText = NStr::CFStr128::fs_ToStr(_Value.f_Integer());
 					else if (_Value.f_IsFloat())
-					{
-						if (_Value.f_Float().f_IsInfinity())
-							ScalarText = _Value.f_Float().f_GetSign() < 0 ? "-.inf" : ".inf";
-						else if (_Value.f_Float().f_IsNan())
-							ScalarText = ".nan";
-						else
-							ScalarText = NStr::CFStr128::fs_ToStr(_Value.f_Float());
-					}
+						ScalarText = fg_YamlFloatText(_Value.f_Float(), _Flags);
 					else if (_Value.f_IsBoolean())
 						ScalarText = _Value.f_Boolean() ? "true" : "false";
 

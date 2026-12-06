@@ -67,7 +67,7 @@ namespace NMib::NEncoding
 		EJsonDialectFlag_None                 = 0
 		, EJsonDialectFlag_AllowUndefined     = DMibBit(0)
 		, EJsonDialectFlag_AllowInvalidFloat  = DMibBit(1)
-		, EJsonDialectFlag_HighPrecisionFloat = DMibBit(2)
+		, EJsonDialectFlag_HighPrecisionFloat = DMibBit(2) // Selects the fewest significant digits that round to the original finite fp64.
 		, EJsonDialectFlag_TrimWhitespace     = DMibBit(3)
 
 		, EJsonDialectFlag_All = EJsonDialectFlag_AllowUndefined | EJsonDialectFlag_AllowInvalidFloat | EJsonDialectFlag_HighPrecisionFloat | EJsonDialectFlag_TrimWhitespace

@@ -480,6 +480,22 @@ namespace NMib::NEncoding::NYaml
 		return pFound && pFound->m_Value.f_IsString() && _Value == pFound->m_Value.f_String();
 	}
 
+	// The default YAML format uses fixed-point notation, so the buffer must hold more than 300 leading zeros after the decimal point for the smallest positive fp64.
+	// At the default precision of 15 significant digits, the largest finite fp64 rounds to a decimal that the YAML parser reads as infinity.
+	inline NStr::CFStr512 fg_YamlFloatText(fp64 _Value, EJsonDialectFlag _Flags)
+	{
+		if (_Value.f_IsInfinity())
+			return _Value.f_GetSign() < 0 ? "-.inf" : ".inf";
+
+		if (_Value.f_IsNan())
+			return ".nan";
+
+		if (!(_Flags & EJsonDialectFlag_HighPrecisionFloat))
+			return NStr::CFStr512::fs_ToStr(_Value);
+
+		return NStr::CFStr512::CFormat("{ffs,fdr}") << _Value;
+	}
+
 	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
 	void fg_GenerateYamlNode(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState, bool _bSuppressAlias = false, bool _bEmitComments = true);
 
@@ -957,20 +973,7 @@ namespace NMib::NEncoding::NYaml
 			break;
 		case EJsonType_Float:
 			{
-				NStr::CFStr128 Text;
-				auto Value = fp64(_Value.f_Float());
-
-				if (Value.f_IsInfinity())
-				{
-					if (Value.f_GetSign() < 0)
-						Text = "-.inf";
-					else
-						Text = ".inf";
-				}
-				else if (Value.f_IsNan())
-					Text = ".nan";
-				else
-					Text = NStr::CFStr128::fs_ToStr(fp64(Value));
+				auto Text = fg_YamlFloatText(_Value.f_Float(), _Flags);
 
 				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Number);
 

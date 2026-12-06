@@ -1235,6 +1235,64 @@ namespace
 				DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("-1.5e+2").f_Float(), ==, -150.0);
 			};
 
+			DMibTestCategory("High Precision Floats")
+			{
+				auto fCheck = [&](NStr::CStr const &_Case, fp64 _Value, NStr::CStr const &_Expected, NStr::CStr const &_ExpectedDefault)
+					{
+						DMibTestPath(_Case);
+
+						CJsonWithMeta Json(EJsonType_Object);
+						Json["a"] = _Value;
+
+						auto const Flag = EJsonDialectFlag_HighPrecisionFloat;
+						NStr::CStr Block = Json.f_ToStringYaml("  ", Flag);
+						NStr::CStr Flow = Json.f_ToStringYamlFlow(nullptr, Flag);
+						NStr::CStr Colored = NCommandLine::CAnsiEncodingParse::fs_StripEncoding(Json.f_ToStringColoredYaml(NCommandLine::EAnsiEncodingFlag_AllFeatures, "  ", Flag));
+
+						DMibExpect(Block.f_Trim(), ==, "a: " + _Expected);
+						DMibExpect(Colored.f_Trim(), ==, "a: " + _Expected);
+						DMibExpect(Json.f_ToStringYaml().f_Trim(), ==, "a: " + _ExpectedDefault);
+
+						CJsonWithMeta JsonScalar(_Value);
+						JsonScalar.f_Yaml().f_SetScalarStyle(EYamlScalarStyle_Literal);
+						DMibExpect(JsonScalar.f_ToStringYaml("  ", Flag).f_Trim(), ==, "|-\n  " + _Expected);
+
+						CEJsonWithMeta ExtendedScalar(_Value);
+						ExtendedScalar.f_Yaml().f_SetScalarStyle(EYamlScalarStyle_Folded);
+						DMibExpect(ExtendedScalar.f_ToStringYaml("  ", Flag).f_Trim(), ==, ">-\n  " + _Expected);
+
+						DMibExpect(fg_BitCast<uint64>(CJsonWithoutMeta::fs_FromStringYaml(Block)["a"].f_Float()), ==, fg_BitCast<uint64>(_Value));
+						DMibExpect(fg_BitCast<uint64>(CJsonWithoutMeta::fs_FromStringYaml(Flow)["a"].f_Float()), ==, fg_BitCast<uint64>(_Value));
+					}
+				;
+
+				fCheck("TenthPlusFifth", fp64(0.1) + fp64(0.2), "0.30000000000000004", "0.3");
+				fCheck("Third", 1.0 / 3.0, "0.3333333333333333", "0.333333333333333");
+				fCheck("SeventeenDigits", -1.2345678901234567, "-1.2345678901234567", "-1.23456789012346");
+				fCheck("Whole", 12000.0, "12000.0", "12000.0");
+			};
+
+			DMibTestCategory("Default Floats Of Any Magnitude")
+			{
+				auto fCheck = [&](NStr::CStr const &_Case, fp64 _Value)
+					{
+						DMibTestPath(_Case);
+
+						CJsonWithMeta Json(EJsonType_Object);
+						Json["a"] = _Value;
+
+						DMibExpect(CJsonWithoutMeta::fs_FromStringYaml(Json.f_ToStringYaml("  "))["a"].f_Float(), ==, _Value);
+						DMibExpect(CJsonWithoutMeta::fs_FromStringYaml(Json.f_ToStringYamlFlow(nullptr))["a"].f_Float(), ==, _Value);
+					}
+				;
+
+				fCheck("Large", 1e200);
+				fCheck("NegativeLarge", -1.5e300);
+				fCheck("Small", 1e-200);
+				fCheck("Digits", 1.23456789012345e-113);
+				fCheck("NegativeSmall", -2.5e-307);
+			};
+
 			DMibTestCategory("RegressionIntegerStrictness")
 			{
 				auto Json = CJsonWithMeta::fs_FromStringYamlBlock("a: 12abc\n");

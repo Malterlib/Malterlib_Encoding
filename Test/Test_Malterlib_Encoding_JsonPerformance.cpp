@@ -752,7 +752,7 @@ namespace
 
 			CCoordinate ExpectedAverage;
 			auto JsonString = fp_GenerateTestData(true, ExpectedAverage);
-			auto JamlString = NEncoding::CJsonSorted::fs_FromStringYaml(JsonString).f_ToStringYaml();
+			auto JamlString = NEncoding::CJsonSorted::fs_FromStringYaml(JsonString).f_ToStringYaml("  ", NEncoding::EJsonDialectFlag_HighPrecisionFloat);
 
 			umint nIterations = 11;
 
