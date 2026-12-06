@@ -67,7 +67,7 @@ namespace NMib::NEncoding
 		EJsonDialectFlag_None                 = 0
 		, EJsonDialectFlag_AllowUndefined     = DMibBit(0)
 		, EJsonDialectFlag_AllowInvalidFloat  = DMibBit(1)
-		, EJsonDialectFlag_HighPrecisionFloat = DMibBit(2)
+		, EJsonDialectFlag_HighPrecisionFloat = DMibBit(2) // Generates floats with the fewest digits that read back as the same value, instead of 15 significant digits
 		, EJsonDialectFlag_TrimWhitespace     = DMibBit(3)
 
 		, EJsonDialectFlag_All = EJsonDialectFlag_AllowUndefined | EJsonDialectFlag_AllowInvalidFloat | EJsonDialectFlag_HighPrecisionFloat | EJsonDialectFlag_TrimWhitespace

@@ -72,6 +72,37 @@ auto CCoordinate::operator == (CCoordinate const &_Right) const noexcept
 	;
 }
 
+struct CCoordinateFifteenDigits
+{
+	template <typename tf_CStr>
+	void f_Format(tf_CStr &o_String) const;
+	auto operator == (CCoordinateFifteenDigits const &_Right) const noexcept;
+
+	CCoordinate m_Coordinate;
+};
+
+template <typename tf_CStr>
+void CCoordinateFifteenDigits::f_Format(tf_CStr &o_String) const
+{
+	m_Coordinate.f_Format(o_String);
+}
+
+// A value read back from text with 15 significant digits is at most half a unit in its 15th digit, less than 1e-14 of its magnitude, from the
+// value written. The coordinates of an axis all have the same sign, so their average is within 1e-14 of its magnitude from the exact average too.
+auto CCoordinateFifteenDigits::operator == (CCoordinateFifteenDigits const &_Right) const noexcept
+{
+	auto fAlmostEqual = [](double _Left, double _Right)
+		{
+			return NMib::fg_Abs(_Left - _Right) <= 1e-14 * NMib::fg_Abs(_Right);
+		}
+	;
+
+	return fAlmostEqual(m_Coordinate.m_CoordinateX, _Right.m_Coordinate.m_CoordinateX)
+		&& fAlmostEqual(m_Coordinate.m_CoordinateY, _Right.m_Coordinate.m_CoordinateY)
+		&& fAlmostEqual(m_Coordinate.m_CoordinateZ, _Right.m_Coordinate.m_CoordinateZ)
+	;
+}
+
 struct CCoordinates
 {
 	std::vector<CCoordinate> m_Coordinates;
@@ -1582,10 +1613,11 @@ namespace
 				DMibExpect(MalterlibYamlPreResult, ==, ExpectedAverage);
 				DMibExpect(MalterlibEYamlResult, ==, ExpectedAverage);
 				DMibExpect(MalterlibEYamlPreResult, ==, ExpectedAverage);
-				DMibExpect(MalterlibYamlBlockResult, ==, ExpectedAverage);
-				DMibExpect(MalterlibYamlPreBlockResult, ==, ExpectedAverage);
-				DMibExpect(MalterlibEYamlBlockResult, ==, ExpectedAverage);
-				DMibExpect(MalterlibEYamlPreBlockResult, ==, ExpectedAverage);
+				// JamlString holds the floats with the 15 significant digits that f_ToStringYaml writes
+				DMibExpect(CCoordinateFifteenDigits{MalterlibYamlBlockResult}, ==, CCoordinateFifteenDigits{ExpectedAverage});
+				DMibExpect(CCoordinateFifteenDigits{MalterlibYamlPreBlockResult}, ==, CCoordinateFifteenDigits{ExpectedAverage});
+				DMibExpect(CCoordinateFifteenDigits{MalterlibEYamlBlockResult}, ==, CCoordinateFifteenDigits{ExpectedAverage});
+				DMibExpect(CCoordinateFifteenDigits{MalterlibEYamlPreBlockResult}, ==, CCoordinateFifteenDigits{ExpectedAverage});
 			}
 		};
 	}

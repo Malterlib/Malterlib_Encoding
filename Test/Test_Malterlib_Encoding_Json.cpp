@@ -841,6 +841,212 @@ namespace
 				}
 			}
 		};
+		DMibTestSuite("High Precision Floats")
+		{
+			using namespace NStr;
+
+			auto fGenerate = [](fp64 _Value, EJsonDialectFlag _Flags) -> CStr
+				{
+					return CJsonOrdered(_Value).f_ToString(nullptr, _Flags);
+				}
+			;
+
+			auto fParse = [](CStr const &_Text) -> fp64
+				{
+					return CJsonOrdered::fs_FromString("[{}]"_f << _Text)[0].f_Float();
+				}
+			;
+
+			auto fBits = [](fp64 _Value) -> uint64
+				{
+					return fg_BitCast<uint64>(_Value);
+				}
+			;
+
+			fp64 const MinNormal = 2.2250738585072014e-308;
+			fp64 const MinDenormal = 4.9406564584124654e-324;
+			fp64 const MaxDenormal = 2.2250738585072009e-308;
+
+			DMibTestCategory("Generate")
+			{
+				auto fCheck = [&](CStr const &_Case, fp64 _Value, CStr const &_Expected)
+					{
+						DMibTestPath(_Case);
+						DMibExpect(fGenerate(_Value, EJsonDialectFlag_HighPrecisionFloat), ==, _Expected);
+					}
+				;
+
+				fCheck("Max", fp64::fs_LimitMax(), "1.7976931348623157e308");
+				fCheck("NegativeMax", -fp64::fs_LimitMax(), "-1.7976931348623157e+308");
+				fCheck("MinNormal", MinNormal, "2.2250738585072014e-308");
+				fCheck("MinDenormal", MinDenormal, "5e-324");
+				fCheck("MaxDenormal", MaxDenormal, "2.225073858507201e-308");
+				fCheck("Tenth", 0.1, "0.1");
+				fCheck("Third", 1.0 / 3.0, "0.3333333333333333");
+				fCheck("TenthPlusFifth", fp64(0.1) + fp64(0.2), "0.30000000000000004");
+				fCheck("SeventeenDigits", 1.2345678901234567, "1.2345678901234567");
+				fCheck("Whole", 12000.0, "12000.0");
+				fCheck("WholeExponent", 1e5, "1e5");
+				fCheck("Negative", -1.5, "-1.5");
+				fCheck("Zero", 0.0, "0.0");
+
+				CJsonOrdered Json(EJsonType_Array);
+				Json.f_Insert(fp64(0.1) + fp64(0.2));
+				CStr Colored = NCommandLine::CAnsiEncodingParse::fs_StripEncoding
+					(
+						Json.f_ToStringColored(NCommandLine::EAnsiEncodingFlag_AllFeatures, nullptr, EJsonDialectFlag_HighPrecisionFloat)
+					)
+				;
+				DMibExpect(Colored, ==, "[0.30000000000000004]");
+			};
+
+			DMibTestCategory("Default")
+			{
+				DMibExpect(fGenerate(0.1, EJsonDialectFlag_None), ==, "0.1");
+				DMibExpect(fGenerate(1.0 / 3.0, EJsonDialectFlag_None), ==, "0.333333333333333");
+				DMibExpect(fGenerate(fp64(0.1) + fp64(0.2), EJsonDialectFlag_None), ==, "0.3");
+				DMibExpect(fGenerate(fp64::fs_LimitMax(), EJsonDialectFlag_None), ==, "1.79769313486232e308");
+			};
+
+			DMibTestCategory("Strict And Json5")
+			{
+				auto fCheck = [&](CStr const &_Case, CStr const &_Text, fp64 _Expected)
+					{
+						DMibTestPath(_Case);
+						DMibExpect(fBits(fParse(_Text)), ==, fBits(_Expected));
+						DMibExpect(fBits(CJsonOrdered::fs_FromString<CJson5ParseContext>("[{}]"_f << _Text)[0].f_Float()), ==, fBits(_Expected));
+					}
+				;
+
+				fCheck("IntegralFraction", "472297177296092.0", 472297177296092.0);
+				fCheck("IntegralTrailingZeros", "-714077604048153000.0", -714077604048153000.0);
+				fCheck("TrailingFractionZeros", "1.50000000000000000000000000000000", 1.5);
+				fCheck("LeadingFractionZeros", "0.000000000000000000000000000000015", 1.5e-32);
+				fCheck("MaxSignificand", "9007199254740992.0", 9007199254740992.0);
+				fCheck("MaxSignificandScaled", "9007199254740992e22", 9007199254740992e22);
+				fCheck("MaxSignificandDivided", "9007199254740991e-22", 9007199254740991e-22);
+				fCheck("MaxPower", "1e22", 1e22);
+				fCheck("MinPower", "3e-22", 3e-22);
+				fCheck("PowerInSignificand", "123456789e30", 123456789e30);
+				fCheck("MaxPowerInSignificand", "1e37", 1e37);
+				fCheck("Integral23", "100000000000000000000000.0", 1e23);
+				fCheck("ZeroExponent", "0.0e999999999999999999999", 0.0);
+				fCheck("NegativeZero", "-0.0", -fp64(0.0));
+				fCheck("Tenth", "0.1", 0.1);
+			};
+
+			DMibTestCategory("Parse")
+			{
+				auto fCheck = [&](CStr const &_Case, CStr const &_Text, fp64 _Expected)
+					{
+						DMibTestPath(_Case);
+						DMibExpect(fBits(fParse(_Text)), ==, fBits(_Expected));
+					}
+				;
+
+				fCheck("Max", "1.7976931348623157e308", fp64::fs_LimitMax());
+				fCheck("MinNormal", "2.2250738585072014e-308", MinNormal);
+				fCheck("MinDenormal", "5e-324", MinDenormal);
+				fCheck("AboveHalfMinDenormal", "2.4703282292062328e-324", MinDenormal);
+				fCheck("BelowHalfMinDenormal", "2.4703282292062327e-324", 0.0);
+				fCheck("Underflow", "1e-400", 0.0);
+				fCheck("NegativeUnderflow", "-1e-400", -fp64(0.0));
+				fCheck("TenthPlusFifth", "0.30000000000000004", fp64(0.1) + fp64(0.2));
+				fCheck("Third", "0.3333333333333333", 1.0 / 3.0);
+				fCheck("TieToEven", "9007199254740993.0", 9007199254740992.0);
+				fCheck("AboveTie", "9007199254740993.000000000000000000001", 9007199254740994.0);
+				fCheck("Exponent", "0.0001e4", 1.0);
+				fCheck("BeyondMaxSignificand", "9007199254740993e22", 9007199254740993e22);
+				fCheck("BeyondMaxPower", "1e23", 1e23);
+				fCheck("BeyondMinPower", "3e-23", 3e-23);
+				fCheck("BeyondMaxPowerInSignificand", "1e38", 1e38);
+				fCheck("TwentyDigits", "12345678901234567891.0", 12345678901234567891.0);
+			};
+
+			DMibTestCategory("Range")
+			{
+				auto fCheck = [&](CStr const &_Case, CStr const &_Text, bool _bAboveRange)
+					{
+						DMibTestPath(_Case);
+						if (_bAboveRange)
+						{
+							fs_ExpectParseError<NJson::CParseContext>("Strict", "[{}]"_f << _Text, "Invalid float value", 1, 2, 1);
+							auto Json = CJsonOrdered::fs_FromString("[{}]"_f << _Text, {}, EJsonDialectFlag_AllowInvalidFloat);
+							DMibExpect(fBits(Json[0].f_Float()), ==, fBits(fp64::fs_Inf()));
+						}
+						else
+							DMibExpect(fBits(fParse(_Text)), ==, fBits(0.0));
+					}
+				;
+
+				CStr Zeros;
+				Zeros.f_AddChars('0', 1'000'400);
+				CStr ZerosBelow;
+				ZerosBelow.f_AddChars('0', 1'000'399);
+
+				fCheck("LongSignificandNegativeExponent", "1{}e-1000001"_f << Zeros, true);
+				fCheck("LongSignificandBelowRange", "1{}e-1000801"_f << Zeros, false);
+				fCheck("LongFractionPositiveExponent", "0.{}1e1000000"_f << Zeros, false);
+				fCheck("LongFractionPositiveExponentFewerZeros", "0.{}1e1000000"_f << ZerosBelow, false);
+				fCheck("LongFractionAboveRange", "0.{}1e1000800"_f << Zeros, true);
+				fCheck("HugeExponentLeadingZeros", "0.0001e99999999999999999999", true);
+				fCheck("HugeNegativeExponentTrailingZeros", "10000e-99999999999999999999", false);
+				fCheck("HugeExponentLongFraction", "0.{}1e99999999999999999999"_f << Zeros, true);
+			};
+
+			DMibTestCategory("Round Trip")
+			{
+				auto fRoundTrip = [&](fp64 _Value) -> fp64
+					{
+						CJsonOrdered Json(EJsonType_Array);
+						Json.f_Insert(_Value);
+						return CJsonOrdered::fs_FromString(Json.f_ToString(nullptr, EJsonDialectFlag_HighPrecisionFloat))[0].f_Float();
+					}
+				;
+
+				auto fCheck = [&](CStr const &_Case, fp64 _Value)
+					{
+						DMibTestPath(_Case);
+						DMibExpect(fBits(fRoundTrip(_Value)), ==, fBits(_Value));
+					}
+				;
+
+				fCheck("Max", fp64::fs_LimitMax());
+				fCheck("NegativeMax", -fp64::fs_LimitMax());
+				fCheck("MinNormal", MinNormal);
+				fCheck("MinDenormal", MinDenormal);
+				fCheck("MaxDenormal", MaxDenormal);
+				fCheck("Denormal", 1.2345678901234567e-310);
+				fCheck("Tenth", 0.1);
+				fCheck("Third", 1.0 / 3.0);
+				fCheck("TwoThirds", 2.0 / 3.0);
+				fCheck("TenthPlusFifth", fp64(0.1) + fp64(0.2));
+				fCheck("SeventeenDigits", 1.2345678901234567);
+				fCheck("Large", 1.2345678901234567e200);
+				fCheck("Small", 1.2345678901234567e-200);
+				fCheck("NegativeZero", -fp64(0.0));
+
+				// Bit patterns from a xorshift generator, so that every exponent is covered
+				uint64 State = 0x9E3779B97F4A7C15;
+				CStr FirstFailure;
+				umint nFailures = 0;
+				for (umint iValue = 0; iValue < 100000; ++iValue)
+				{
+					State ^= State << 13;
+					State ^= State >> 7;
+					State ^= State << 17;
+					fp64 Value = fg_BitCast<fp64>(State);
+					if (Value.f_IsInvalid() || fBits(fRoundTrip(Value)) == State)
+						continue;
+
+					if (!nFailures)
+						FirstFailure = fGenerate(Value, EJsonDialectFlag_HighPrecisionFloat);
+					++nFailures;
+				}
+				DMibExpect(FirstFailure, ==, "");
+				DMibExpect(nFailures, ==, umint(0));
+			};
+		};
 		DMibTestSuite("Comments")
 		{
 			fs_ExpectTrailingRootTriviaPreserved("RootTrailingNone", "");

@@ -1147,12 +1147,11 @@ namespace NMib::NEncoding::NJson
 				}
 				else
 				{
-					uch8 const *pTryParse = pStart;
-					fp64 FloatNumber = fg_StrToFloatParse(pTryParse, fp64::fs_Inf(), tf_CParseContext::mc_ConstantEndCharacters, false, ".");
+					fp64 FloatNumber = fg_JsonDecimalToFloat(pStart, pFastEnd);
 
-					if (FloatNumber != fp64::fs_Inf() && pTryParse == pFastEnd)
+					if (!FloatNumber.f_IsInvalid())
 					{
-						o_pParse = pTryParse;
+						o_pParse = pFastEnd;
 						o_Value = FloatNumber;
 						return true;
 					}
@@ -1356,12 +1355,10 @@ namespace NMib::NEncoding::NJson
 			return fReject("Invalid character after number");
 		}
 
-		NStr::CStrPtr NumberString;
-		NumberString.f_SetConstPtr((ch8 const *)pStart, pParse - pStart);
 		o_pParse = pParse;
 
 		if (bHasFraction || bHasExponent)
-			return fStoreFloat(NumberString.f_ToFloat(fp64::fs_SNan()));
+			return fStoreFloat(fg_JsonDecimalToFloat(pStart, pParse));
 
 		int64 IntegerValue = 0;
 		if (fg_TryParseJsonDecimalInteger(pStart, pParse, bNegative, IntegerValue))
@@ -1380,7 +1377,7 @@ namespace NMib::NEncoding::NJson
 					, Magnitude
 					, [&]() -> bool
 					{
-						// Rounds to the nearest fp64, which parsing the text as a float doesn't always do
+						// Rounds to the nearest fp64 with integer arithmetic, independent of the floating-point environment
 						fp64 FloatMagnitude = fg_JsonDecimalMagnitudeToFloat(pStart, pParse);
 						return fStoreFloat(bNegative ? -FloatMagnitude : FloatMagnitude);
 					}

@@ -172,7 +172,7 @@ namespace NMib::NEncoding
 					typename CFormatType::COptionsFloat Options;
 					Options.m_FloatFormat = CFormatType::COptionsFloat::EFloatFormat_ShortestLowerCase;
 					if (m_Flags & EJsonDialectFlag_HighPrecisionFloat)
-						Options.m_MinDigits = -2;
+						Options.m_MinDigits = CFormatType::COptionsFloat::mc_MinDigitsRoundTrip;
 
 					CFormatType::fs_AddToStrStatic(Committed.m_String, CurrentLen, typename CFormatType::CType(_Value), Options);
 					Committed.m_String.f_SetStrLen(CurrentLen);

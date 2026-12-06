@@ -4,6 +4,8 @@
 #include "Malterlib_Encoding_Json.h"
 #include "Malterlib_Encoding_Json_Parse.h"
 
+#include <Mib/String/ToFloat>
+
 namespace NMib::NEncoding::NJson
 {
 	void CParseContext::f_ThrowErrors(NContainer::TCVector<NStr::CParseError> const &_Errors) const
@@ -187,5 +189,17 @@ namespace NMib::NEncoding::NJson
 #else
 		return fg_JsonDecimalDigitsToFloat<uint32, uint64, 9>(pParse, _pEnd);
 #endif
+	}
+
+	// Returns the nearest fp64 of a validated decimal number with an optional sign, fraction and exponent, with ties to even. A magnitude above the
+	// range of fp64 yields infinity and one below it zero, and text that isn't a decimal number a signaling NaN.
+	// Rounds under the current rounding mode, so only the default round-to-nearest mode, which Malterlib runs with, gives the nearest fp64.
+	fp64 fg_JsonDecimalToFloat(uch8 const *_pStart, uch8 const *_pEnd) noexcept
+	{
+		fp64 Value;
+		if (!NStr::fg_StrDecimalToFloat(_pStart, _pEnd, Value))
+			return fp64::fs_SNan();
+
+		return Value;
 	}
 }

@@ -182,6 +182,7 @@ namespace NMib::NEncoding::NJson
 	bool fg_TryParseJsonDecimalMagnitude(uch8 const *_pStart, uch8 const *_pEnd, uint64 &o_Magnitude) noexcept;
 	fp64 fg_JsonIntegerSignificandToFloat(uint64 _Significand, bool _bNonZeroBelow, uint64 _Exponent) noexcept;
 	fp64 fg_JsonDecimalMagnitudeToFloat(uch8 const *_pStart, uch8 const *_pEnd) noexcept;
+	fp64 fg_JsonDecimalToFloat(uch8 const *_pStart, uch8 const *_pEnd) noexcept;
 
 	template <typename tf_CParseContext>
 	NStr::CParseLocation fg_GetJsonParseLocation(tf_CParseContext const &_Context, uch8 const *_pParse);
