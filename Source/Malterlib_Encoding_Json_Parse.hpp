@@ -1147,9 +1147,8 @@ namespace NMib::NEncoding::NJson
 				}
 				else
 				{
-					fp64 FloatNumber = fg_JsonDecimalToFloat(pStart, pFastEnd);
-
-					if (!FloatNumber.f_IsInvalid())
+					fp64 FloatNumber;
+					if (NStr::fg_StrDecimalToFloat(pStart, pFastEnd, FloatNumber) && !FloatNumber.f_IsInvalid())
 					{
 						o_pParse = pFastEnd;
 						o_Value = FloatNumber;
@@ -1357,8 +1356,18 @@ namespace NMib::NEncoding::NJson
 
 		o_pParse = pParse;
 
+		auto fStoreDecimal = [&]() -> bool
+			{
+				fp64 FloatNumber;
+				if (!NStr::fg_StrDecimalToFloat(pStart, pParse, FloatNumber))
+					return fReject("Could not convert the decimal number to a floating-point value");
+
+				return fStoreFloat(FloatNumber);
+			}
+		;
+
 		if (bHasFraction || bHasExponent)
-			return fStoreFloat(fg_JsonDecimalToFloat(pStart, pParse));
+			return fStoreDecimal();
 
 		int64 IntegerValue = 0;
 		if (fg_TryParseJsonDecimalInteger(pStart, pParse, bNegative, IntegerValue))
@@ -1371,18 +1380,7 @@ namespace NMib::NEncoding::NJson
 		{
 			uint64 Magnitude = 0;
 			bool bFitsUnsigned = fg_TryParseJsonDecimalMagnitude(pStart, pParse, Magnitude);
-			return fStoreOutOfRangeInteger
-				(
-					bFitsUnsigned
-					, Magnitude
-					, [&]() -> bool
-					{
-						// Rounds to the nearest fp64 with integer arithmetic, independent of the floating-point environment
-						fp64 FloatMagnitude = fg_JsonDecimalMagnitudeToFloat(pStart, pParse);
-						return fStoreFloat(bNegative ? -FloatMagnitude : FloatMagnitude);
-					}
-				)
-			;
+			return fStoreOutOfRangeInteger(bFitsUnsigned, Magnitude, fStoreDecimal);
 		}
 		else
 			return fReject("Number out of range");
