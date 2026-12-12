@@ -109,6 +109,94 @@ namespace
 
 			co_return {};
 		};
+
+		DMibTestSuite("OnChange") -> TCFuture<void>
+		{
+			NStr::CStr FilePath = NFile::CFile::fs_GetProgramDirectory() + "/TestSimpleJsonDatabaseOnChange.json";
+			fg_TestAddCleanupPath(FilePath);
+
+			NFile::CFile::fs_WriteStringToFile(FilePath, "{\"Alpha\": 1}\n");
+
+			CSimpleJsonDatabase Database(FilePath);
+			NStorage::TCSharedPointer<umint> pChanges = fg_Construct(umint(0));
+			CActorSubscription Subscription = Database.f_OnChange
+				(
+					g_ActorFunctorWeak / [pChanges]() -> TCFuture<void>
+					{
+						++*pChanges;
+
+						co_return {};
+					}
+				)
+			;
+
+			co_await Database.f_Load();
+			DMibExpect(*pChanges, ==, 1);
+
+			{
+				DMibTestPath("Unchanged file");
+				co_await Database.f_Load();
+				DMibExpect(*pChanges, ==, 1);
+			}
+
+			{
+				DMibTestPath("Changed file");
+				NFile::CFile::fs_WriteStringToFile(FilePath, "{\n\t\"Alpha\": 2 // first\n}\n");
+				co_await Database.f_Load();
+				DMibExpect(*pChanges, ==, 2);
+				DMibExpect(Database.m_Data["Alpha"].f_Integer(), ==, 2);
+			}
+
+			{
+				DMibTestPath("Comment edit");
+				NFile::CFile::fs_WriteStringToFile(FilePath, "{\n\t\"Alpha\": 2 // second\n}\n");
+				co_await Database.f_Load();
+				DMibExpect(*pChanges, ==, 2);
+				DMibExpect(Database.m_Data["Alpha"].f_Yaml().f_LineComment(), ==, " # second");
+			}
+
+			{
+				DMibTestPath("Save");
+				Database.m_Data["Alpha"] = 3;
+				co_await Database.f_Save();
+				DMibExpect(*pChanges, ==, 3);
+			}
+
+			{
+				DMibTestPath("Unsubscribed");
+				co_await Subscription->f_Destroy();
+				NFile::CFile::fs_WriteStringToFile(FilePath, "{\"Alpha\": 4}\n");
+				co_await Database.f_Load();
+				DMibExpect(*pChanges, ==, 3);
+			}
+
+			{
+				DMibTestPath("Subscription outlives database");
+				CActorSubscription LateSubscription;
+				{
+					CSimpleJsonDatabase LateDatabase(FilePath);
+					LateSubscription = LateDatabase.f_OnChange
+						(
+							g_ActorFunctorWeak / [pChanges]() -> TCFuture<void>
+							{
+								++*pChanges;
+
+								co_return {};
+							}
+						)
+					;
+
+					co_await fg_Move(LateDatabase).f_Destroy();
+				}
+
+				co_await LateSubscription->f_Destroy();
+				DMibExpect(*pChanges, ==, 3);
+			}
+
+			co_await fg_Move(Database).f_Destroy();
+
+			co_return {};
+		};
 	}
 
 	DMibTestRegister(CSimpleJsonDatabase_Tests, Malterlib::Encoding);
