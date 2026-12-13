@@ -387,10 +387,19 @@ namespace NMib::NEncoding::NYaml
 		{
 			if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
 			{
-				if (!Child.f_KeyYaml().f_LeadingComment().f_IsEmpty())
-					fg_GenerateYamlBlockComment(o_String, fg_YamlLeadingCommentForGeneration(Child.f_KeyYaml()), _Depth, _pPrettySeparator);
-				else if (!Child.f_Value().f_Yaml().f_LeadingComment().f_IsEmpty())
-					fg_GenerateYamlBlockComment(o_String, fg_YamlLeadingCommentForGeneration(Child.f_Value().f_Yaml()), _Depth, _pPrettySeparator);
+				// A mapping can carry the same leading comment on both nodes, or separate notes for the key and an indented value.
+				auto const &KeyComment = fg_YamlLeadingCommentForGeneration(Child.f_KeyYaml());
+				auto const &ValueComment = fg_YamlLeadingCommentForGeneration(Child.f_Value().f_Yaml());
+				if (!KeyComment.f_IsEmpty())
+					fg_GenerateYamlBlockComment(o_String, KeyComment, _Depth, _pPrettySeparator);
+				if (!ValueComment.f_IsEmpty() && KeyComment.f_IsEmpty())
+					fg_GenerateYamlBlockComment(o_String, ValueComment, _Depth, _pPrettySeparator);
+				else if (!ValueComment.f_IsEmpty() && ValueComment != KeyComment)
+				{
+					// When combining notes, a blank line would assign the preceding lines to the previous field.
+					for (auto const &Line : ValueComment.template f_Split<true>("\n"))
+						fg_GenerateYamlBlockComment(o_String, Line.f_TrimLeft(), _Depth, _pPrettySeparator);
+				}
 			}
 
 			fg_AddYamlBlockIndent(o_String, _Depth, _pPrettySeparator);
@@ -482,6 +491,12 @@ namespace NMib::NEncoding::NYaml
 						}
 
 						fg_GenerateYamlBlockScalar(o_String, Child.f_Value(), _Depth, _pPrettySeparator);
+					}
+
+					if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+					{
+						if (!Child.f_Value().f_Yaml().f_TrailingComment().f_IsEmpty())
+							fg_GenerateYamlBlockComment(o_String, fg_YamlCommentAtNodeIndent(Child.f_Value().f_Yaml().f_TrailingComment()), _Depth, _pPrettySeparator);
 					}
 				}
 				else

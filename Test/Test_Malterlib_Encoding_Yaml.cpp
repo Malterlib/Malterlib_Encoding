@@ -231,6 +231,59 @@ namespace
 				DMibExpectException(CJsonWithoutMeta::fs_FromStringYamlFlow("{true: value}"), fs_MakeParseException("YAML mapping key must be a string", 1, 2, 1));
 			};
 
+			DMibTestCategory("CollectionComments")
+			{
+				auto Trailing = CJsonWithMeta::fs_FromStringYamlFlow("[A, B, # keep B\n]");
+				DMibExpectTrue(Trailing.f_ToStringYamlFlow().f_Find("# keep B") >= 0);
+				auto Mapping = CJsonWithMeta::fs_FromStringYamlFlow("{a: 1, # keep a\n}");
+				DMibExpectTrue(Mapping.f_ToStringYamlFlow().f_Find("# keep a") >= 0);
+
+				auto Numbers = CJsonWithMeta::fs_FromStringYamlFlow("[1,\n# count\n]");
+				auto Reloaded = CJsonWithMeta::fs_FromStringYamlFlow(Numbers.f_ToStringYamlFlow());
+				DMibExpect(Reloaded[0].f_Integer(), ==, 1);
+				DMibExpectTrue(Reloaded[0].f_Yaml().f_TrailingComment().f_Find("# count") >= 0);
+				DMibExpect(CJsonWithMeta::fs_FromStringYamlFlow(Mapping.f_ToStringYamlFlow())["a"].f_Integer(), ==, 1);
+
+				auto CompactCount = CJsonWithMeta::fs_FromStringYaml("- count: 1\n  # count\n- Other\n");
+				auto CountFlow = CJsonWithMeta::fs_FromStringYamlFlow(CompactCount.f_ToStringYamlFlow());
+				DMibExpect(CountFlow[0]["count"].f_Integer(), ==, 1);
+
+				auto Multi = CJsonWithMeta::fs_FromStringYaml("{message: \"first\\nsecond\", # note\n  # more\n}");
+				auto Block = Multi.template f_ToStringYamlContext<NYaml::CBlockOnlyParseContext>();
+				DMibExpect(CJsonWithMeta::fs_FromStringYaml(Block)["message"].f_String(), ==, "first\nsecond");
+				DMibExpectTrue(Block.f_Find("# more") >= 0);
+
+				auto MultiReloaded = CJsonWithMeta::fs_FromStringYamlFlow(Multi.f_ToStringYamlFlow());
+				auto AfterFlow = MultiReloaded.template f_ToStringYamlContext<NYaml::CBlockOnlyParseContext>();
+				DMibExpect(CJsonWithMeta::fs_FromStringYaml(AfterFlow)["message"].f_String(), ==, "first\nsecond");
+				DMibExpectTrue(AfterFlow.f_Find("# more") >= 0);
+
+				auto Sequence = CJsonWithMeta::fs_FromStringYamlFlow("[\"first\\nsecond\", # note: text\n]");
+				auto SequenceReloaded = CJsonWithMeta::fs_FromStringYamlFlow(Sequence.f_ToStringYamlFlow());
+				auto SequenceBlock = SequenceReloaded.template f_ToStringYamlContext<NYaml::CBlockOnlyParseContext>();
+				DMibExpectTrue(SequenceBlock.f_Find("# note: text") >= 0);
+				DMibExpect(SequenceBlock.f_Find("# note: text"), ==, SequenceBlock.f_FindReverse("# note: text"));
+				DMibExpect(CJsonWithMeta::fs_FromStringYaml(SequenceBlock)[0].f_String(), ==, "first\nsecond");
+
+				auto FieldNote = CJsonWithMeta::fs_FromStringYamlFlow("{a: \"one\"\n  # describes a\n, b: \"two\"}");
+				auto AsBlock = FieldNote.template f_ToStringYamlContext<NYaml::CBlockOnlyParseContext>();
+				auto Reparsed = CJsonWithMeta::fs_FromStringYamlBlock(AsBlock);
+				DMibExpectTrue(Reparsed["a"].f_Yaml().f_TrailingComment().f_Find("# describes a") >= 0);
+				DMibExpectTrue(Reparsed["b"].f_Yaml().f_LeadingComment().f_IsEmpty());
+
+				auto Literal = CJsonWithMeta::fs_FromStringYamlBlock("settings:\n    message: |-\n        first\n    # note\n\n    enabled: true\n");
+				DMibExpect(CJsonWithMeta::fs_FromStringYamlBlock(Literal.f_ToStringYaml())["settings"]["message"].f_String(), ==, "first");
+				DMibExpectTrue(Literal.f_ToStringYaml().f_Find("# note") >= 0);
+
+				auto Steps = CJsonWithMeta::fs_FromStringYaml("send: # macro\n  # outer\n  [\n    # inner\n    A, B\n  ]\n");
+				DMibExpectTrue(Steps.f_ToStringYaml().f_Find("# outer") >= 0);
+				DMibExpectTrue(Steps.f_ToStringYaml().f_Find("# inner") >= 0);
+
+				auto Forward = CJsonWithMeta::fs_FromStringYamlBlock("- table: Everyday\n  when: Home\n  # fallback\n- Other\n");
+				DMibExpect(Forward[0]["when"].f_Yaml().f_TrailingComment(), ==, "# fallback\n");
+				DMibExpectTrue(Forward.f_ToStringYaml().f_Find("# fallback") >= 0);
+			};
+
 			DMibTestCategory("SameIndentSequence")
 			{
 				auto Json = CJsonWithoutMeta::fs_FromStringYaml
@@ -292,6 +345,51 @@ namespace
 				DMibExpect(Siblings["items"].f_Array().f_GetLen(), ==, umint(2));
 				DMibExpect(Siblings["items"][0].f_IsNull(), ==, true);
 				DMibExpect(Siblings["items"][1].f_String(), ==, "a");
+
+				auto SiblingComment = CJsonWithMeta::fs_FromStringYamlBlock("a:\n- 1\n# next field\nb: 2\n");
+				DMibExpect(SiblingComment.f_ToStringYaml(), ==, "a:\n  - 1\n# next field\nb: 2\n");
+
+				auto Distinct = CJsonWithMeta::fs_FromStringYamlBlock("a:\n- 1\n# key\nb:\n  # value\n  2\n");
+				DMibExpect(Distinct.f_ToStringYaml(), ==, "a:\n  - 1\n# key\n# value\nb: 2\n");
+
+				auto Notes = CJsonWithMeta::fs_FromStringYamlBlock("a: 1\n# key\nb:\n\n  # value\n\n  2\n");
+				auto Reloaded = CJsonWithMeta::fs_FromStringYamlBlock(Notes.f_ToStringYaml());
+				DMibExpect(Reloaded["b"].f_Yaml().f_LeadingComment(), ==, "# key\n# value\n");
+
+				auto Nested = CJsonWithMeta::fs_FromStringYamlBlock("- items:\n  - one\n  # key\n  next:\n    # value\n    true\n");
+				DMibExpect(Nested[0]["next"].f_Yaml().f_LeadingComment(), ==, "    # value\n");
+
+				auto Split = CJsonWithMeta::fs_FromStringYamlBlock("a:\n- 1\n# item\n\n# next field\nb: 2\n");
+				DMibExpect(Split["a"][0].f_Yaml().f_TrailingComment(), ==, "# item\n\n");
+				DMibExpect(Split["b"].f_Yaml().f_LeadingComment(), ==, "# next field\n");
+
+				auto CompactNote = CJsonWithMeta::fs_FromStringYamlBlock("- items:\n  - one\n  # item\n\n  enabled: true\n");
+				DMibExpect(CompactNote[0]["items"][0].f_Yaml().f_TrailingComment(), ==, "  # item\n\n");
+
+				auto Deep = CJsonWithMeta::fs_FromStringYamlBlock("settings:\n        commands:\n        - |-\n          echo hello\n        # enable\n        enabled: true\n");
+				auto Shallow = CJsonWithMeta::fs_FromStringYamlBlock(Deep.f_ToStringYaml());
+				DMibExpect(Shallow["settings"]["commands"][0].f_String(), ==, "echo hello");
+
+				auto Tagged = CEJsonWithMeta::fs_FromStringYamlBlock("settings:\n        commands: !Steps\n        - |-\n          echo hello\n        # enable\n        enabled: true\n");
+				auto TaggedReloaded = CEJsonWithMeta::fs_FromStringYamlBlock(Tagged.f_ToStringYaml());
+				DMibExpect(TaggedReloaded["settings"]["commands"].f_UserType().m_Value[0].f_String(), ==, "echo hello");
+
+				auto CompactDeep = CJsonWithMeta::fs_FromStringYamlBlock
+					(
+						"settings:\n"
+						"        - commands:\n"
+						"          - |-\n"
+						"            echo hello\n"
+						"          # enable\n"
+						"          enabled: true\n"
+					)
+				;
+				auto CompactShallow = CJsonWithMeta::fs_FromStringYamlBlock(CompactDeep.f_ToStringYaml());
+				DMibExpect(CompactShallow["settings"][0]["commands"][0].f_String(), ==, "echo hello");
+				DMibExpectTrue(CompactShallow.f_ToStringYaml().f_Find("# enable") >= 0);
+
+				auto EndMarker = CJsonWithMeta::fs_FromStringYamlBlock("- 1\n# item\n\n...\n");
+				DMibExpect(EndMarker[0].f_Yaml().f_TrailingComment(), ==, "# item\n\n");
 
 				auto WithMeta = CJsonWithMeta::fs_FromStringYamlBlock("a:\n- 1\nb: 2\n");
 				DMibExpect(WithMeta["a"][0].f_Integer(), ==, 1);

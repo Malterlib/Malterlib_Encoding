@@ -5,6 +5,34 @@
 
 namespace NMib::NEncoding::NYaml
 {
+	// Only the first line can go on a block scalar header. Subsequent lines must stay outside the scalar body.
+	template <typename tf_CValue>
+	void fg_SetYamlFlowPostComment(tf_CValue &_Value, uch8 const *_pAfterValue, NStr::CStr &&_Comment)
+	{
+		if (_Comment.f_IsEmpty())
+			return;
+
+		while (*_pAfterValue == ' ' || *_pAfterValue == '\t')
+			++_pAfterValue;
+		if (*_pAfterValue == '\r' || *_pAfterValue == '\n')
+		{
+			// A blank line separates this note from the next sibling if the collection is emitted in block style.
+			_Value.f_Yaml().f_SetTrailingComment(fg_YamlCommentAtNodeIndent(_Comment) + "\n");
+
+			return;
+		}
+
+		auto iBreak = _Comment.f_FindChar('\n');
+		if (iBreak >= 0 && umint(iBreak + 1) < _Comment.f_GetLen())
+		{
+			_Value.f_Yaml().f_SetTrailingComment(fg_YamlCommentAtNodeIndent(_Comment.f_Extract(iBreak + 1)) + "\n");
+			_Comment = _Comment.f_Left(iBreak);
+		}
+
+		fg_NormalizeYamlLineCommentForStorage(_Comment);
+		_Value.f_Yaml().f_SetLineComment(fg_Move(_Comment));
+	}
+
 	template <typename tf_CValue, typename tf_CParseContext>
 	void fg_ParseYamlFlowSequence(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors)
 	{
@@ -51,21 +79,22 @@ namespace NMib::NEncoding::NYaml
 
 			fg_ParseYamlNode(Child, pParse, _Context, _Anchors);
 
+			auto pAfterValue = pParse;
 			CMetadataString PostComment;
 			fg_ParseYamlWhiteSpaceAndComments(pParse, _Context, PostComment);
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				fg_NormalizeYamlLineCommentForStorage(PostComment);
-
-				if (!PostComment.f_IsEmpty())
-					Child.f_Yaml().f_SetLineComment(fg_Move(PostComment));
-			}
+				fg_SetYamlFlowPostComment(Child, pAfterValue, fg_Move(PostComment));
 
 			if (*pParse == ',')
 			{
 				++pParse;
 				fg_ParseYamlWhiteSpaceAndComments(pParse, _Context, PendingLeadingComment);
+				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+				{
+					if (*pParse == ']' && !PendingLeadingComment.f_IsEmpty())
+						fg_SetYamlValueTrailingComment<tf_CValue, tf_CParseContext>(Child, fg_YamlCommentAtNodeIndent(PendingLeadingComment));
+				}
 
 				continue;
 			}
@@ -252,20 +281,21 @@ namespace NMib::NEncoding::NYaml
 					fg_ParseYamlNode(Entry.f_Value(), pParse, _Context, _Anchors);
 			}
 
+			auto pAfterValue = pParse;
 			CMetadataString PostComment;
 			fg_ParseYamlWhiteSpaceAndComments(pParse, _Context, PostComment);
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				fg_NormalizeYamlLineCommentForStorage(PostComment);
-
-				if (!PostComment.f_IsEmpty())
-					Entry.f_Value().f_Yaml().f_SetLineComment(fg_Move(PostComment));
-			}
+				fg_SetYamlFlowPostComment(Entry.f_Value(), pAfterValue, fg_Move(PostComment));
 
 			if (*pParse == ',')
 			{
 				++pParse;
 				fg_ParseYamlWhiteSpaceAndComments(pParse, _Context, PendingLeadingComment);
+				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+				{
+					if (*pParse == '}' && !PendingLeadingComment.f_IsEmpty())
+						fg_SetYamlValueTrailingComment<tf_CValue, tf_CParseContext>(Entry.f_Value(), fg_YamlCommentAtNodeIndent(PendingLeadingComment));
+				}
 
 				continue;
 			}
@@ -672,6 +702,9 @@ namespace NMib::NEncoding::NYaml
 
 						if (*pNextLine == '\n')
 							++pNextLine;
+
+						if (*pNextLine == '#')
+							break;
 
 						if ((pNextLine[0] == '-' && pNextLine[1] == '-' && pNextLine[2] == '-') || (pNextLine[0] == '.' && pNextLine[1] == '.' && pNextLine[2] == '.'))
 						{

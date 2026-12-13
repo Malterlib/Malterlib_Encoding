@@ -23,8 +23,9 @@ namespace NMib::NEncoding::NYaml
 		return _pParse == _pStart || _pParse[-1] == '\n' || _pParse[-1] == '\r';
 	}
 
+	// Return the start of the leading comments, after any comments already assigned to the previous node.
 	template <typename tf_CParseContext, typename tf_CLeadingComment, typename tf_CTrailingComment>
-	void fg_SkipYamlBlockBlankLines
+	auto fg_SkipYamlBlockBlankLines
 		(
 			uch8 const * &o_pParse
 			, tf_CParseContext &_Context
@@ -32,8 +33,10 @@ namespace NMib::NEncoding::NYaml
 			, umint _MinCommentIndent
 			, tf_CTrailingComment &o_TrailingCommentBeforeBlank
 		)
+		-> uch8 const *
 	{
 		auto pParse = o_pParse;
+		auto pLeading = pParse;
 		auto UpdateParse = g_OnScopeExit / [&]
 			{
 				o_pParse = pParse;
@@ -98,6 +101,12 @@ namespace NMib::NEncoding::NYaml
 				else
 					++pLine;
 
+				if constexpr (!NTraits::cIsSame<tf_CTrailingComment, CEmpty>)
+				{
+					if (!o_TrailingCommentBeforeBlank.f_IsEmpty())
+						pLeading = pLine;
+				}
+
 				pParse = pLine;
 
 				continue;
@@ -105,6 +114,8 @@ namespace NMib::NEncoding::NYaml
 
 			break;
 		}
+
+		return pLeading;
 	}
 
 	template <typename tf_CParseContext, typename tf_CLeadingComment>
@@ -395,7 +406,9 @@ namespace NMib::NEncoding::NYaml
 
 			if (o_Value.f_IsArray() && o_Value.f_Array().f_GetLen() > 0)
 			{
-				fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(o_Value.f_Array()[0], fg_Move(_LeadingComment));
+				auto &First = o_Value.f_Array()[0];
+				_LeadingComment += First.f_Yaml().f_LeadingComment();
+				fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(First, fg_Move(_LeadingComment));
 
 				return;
 			}
@@ -413,6 +426,34 @@ namespace NMib::NEncoding::NYaml
 
 			fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(_LeadingComment));
 		}
+	}
+
+	template <typename tf_CValue>
+	bool fg_IsYamlSequence(tf_CValue const &_Value)
+	{
+		if constexpr
+		(
+			requires
+			{
+				_Value.f_UserType();
+			}
+		)
+		{
+			if (_Value.f_EType() == EEJsonType_UserType)
+				return _Value.f_UserType().m_Value.f_IsArray();
+		}
+
+		return _Value.f_IsArray();
+	}
+
+	// A comment that follows a nested sequence can become block scalar text when the emitter changes indentation.
+	inline NStr::CStr fg_YamlCommentAtNodeIndent(NStr::CStr const &_Comment)
+	{
+		auto Lines = _Comment.f_Split("\n");
+		for (auto &Line : Lines)
+			Line = Line.f_TrimLeft();
+
+		return NStr::CStr::fs_Join(Lines, "\n");
 	}
 
 	// _bMappingValue permits a block sequence at the mapping key's indentation.
@@ -776,6 +817,7 @@ namespace NMib::NEncoding::NYaml
 			return;
 		}
 
+		tf_CValue *pLastField = nullptr;
 		auto fParseCompactMappingEntry = [&](auto &&_LeadingComment) -> bool
 			{
 				auto pKeyStart = pParse;
@@ -921,6 +963,7 @@ namespace NMib::NEncoding::NYaml
 				}
 
 				auto &Entry = o_Value.f_Object().f_CreateMemberEntry(Key);
+				pLastField = &Entry.f_Value();
 				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 				{
 					if (!_LeadingComment.f_IsEmpty())
@@ -944,7 +987,7 @@ namespace NMib::NEncoding::NYaml
 
 				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 				{
-					if (!_LeadingComment.f_IsEmpty())
+					if (!_LeadingComment.f_IsEmpty() && Entry.f_Value().f_Yaml().f_LeadingComment().f_IsEmpty())
 						Entry.f_Value().f_Yaml().f_SetLeadingComment(fg_Move(_LeadingComment));
 				}
 
@@ -960,12 +1003,23 @@ namespace NMib::NEncoding::NYaml
 				fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent + 2);
 
 				auto nIndent = fg_GetYamlLineIndent(pParse, _Context);
-				if (nIndent != _Indent + 2)
-					break;
-
 				auto pLine = pParse + nIndent;
-				if (pLine[0] == '-' && fg_IsYamlSeparation(pLine[1]))
+				if (nIndent != _Indent + 2 || (pLine[0] == '-' && fg_IsYamlSeparation(pLine[1])))
+				{
+					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+					{
+						if (!LeadingComment.f_IsEmpty())
+							fg_SetYamlValueTrailingComment<tf_CValue, tf_CParseContext>(*pLastField, fg_YamlCommentAtNodeIndent(LeadingComment));
+					}
+
 					break;
+				}
+
+				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+				{
+					if (!LeadingComment.f_IsEmpty() && fg_IsYamlSequence(*pLastField))
+						LeadingComment = fg_YamlCommentAtNodeIndent(LeadingComment);
+				}
 
 				pParse = pLine;
 
@@ -1097,7 +1151,7 @@ namespace NMib::NEncoding::NYaml
 			CMetadataString LeadingComment;
 			CMetadataString TrailingCommentBeforeBlank;
 
-			fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent, TrailingCommentBeforeBlank);
+			auto pLeading = fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent, TrailingCommentBeforeBlank);
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 			{
@@ -1130,7 +1184,16 @@ namespace NMib::NEncoding::NYaml
 
 			auto pLine = pParse + nIndent;
 			if (!(pLine[0] == '-' && (pLine[1] == ' ' || pLine[1] == '\t' || pLine[1] == '\r' || pLine[1] == '\n' || pLine[1] == 0)))
+			{
+				// Let the enclosing mapping attach comments to the field after a same-indent sequence.
+				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+				{
+					if (_Context.m_ObjectArrayParseDepth > 1 && !LeadingComment.f_IsEmpty())
+						pParse = pLeading;
+				}
+
 				break;
+			}
 
 			pParse = pLine + 1;
 			auto &Child = o_Value.f_Insert();
@@ -1180,6 +1243,8 @@ namespace NMib::NEncoding::NYaml
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 			{
+				if (!LeadingComment.f_IsEmpty() && pLastValue && fg_IsYamlSequence(*pLastValue))
+					LeadingComment = fg_YamlCommentAtNodeIndent(LeadingComment);
 				if (pLastValue && !TrailingCommentBeforeBlank.f_IsEmpty())
 					fg_SetYamlValueTrailingComment<tf_CValue, tf_CParseContext>(*pLastValue, fg_Move(TrailingCommentBeforeBlank));
 			}
