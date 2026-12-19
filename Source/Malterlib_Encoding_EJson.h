@@ -342,8 +342,8 @@ namespace NMib::NEncoding
 		NStr::CStr f_ToStringColoredJson5(NCommandLine::EAnsiEncodingFlag _AnsiFlags, ch8 const *_pPrettySeparator = "\t", EJsonDialectFlag _Flags = EJsonDialectFlag_None) const;
 
 		using TCJsonValue<t_CParent>::f_GetMember;
-		CValue const *f_GetMember(NStr::CStr const &_Name, EEJsonType _Type) const;
-		CValue *f_GetMember(NStr::CStr const &_Name, EEJsonType _Type);
+		DMibReturnsPart() CValue const *f_GetMember(NStr::CStr const &_Name, EEJsonType _Type) const;
+		DMibReturnsPart() CValue *f_GetMember(NStr::CStr const &_Name, EEJsonType _Type);
 
 		template <typename tf_CParent>
 		static TCEJsonValue fs_FromCompatible(TCEJsonValue<tf_CParent> const &_Other);

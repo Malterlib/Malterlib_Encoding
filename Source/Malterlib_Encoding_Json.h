@@ -197,18 +197,18 @@ namespace NMib::NEncoding
 		bool f_IsObject() const;
 		bool f_IsArray() const;
 
-		NStr::CStr const &f_String() const;
-		NStr::CStr &f_String();
+		DMibReturnsPart() NStr::CStr const &f_String() const;
+		DMibReturnsPart() NStr::CStr &f_String();
 		int64 const &f_Integer() const;
 		int64 &f_Integer();
 		fp64 const &f_Float() const;
 		fp64 &f_Float();
 		bool const &f_Boolean() const;
 		bool &f_Boolean();
-		CObject const &f_Object() const;
-		CObject &f_Object();
-		NContainer::TCVector<CValue> const &f_Array() const;
-		NContainer::TCVector<CValue> &f_Array();
+		DMibReturnsPart() CObject const &f_Object() const;
+		DMibReturnsPart() CObject &f_Object();
+		DMibReturnsPart() NContainer::TCVector<CValue> const &f_Array() const;
+		DMibReturnsPart() NContainer::TCVector<CValue> &f_Array();
 		NContainer::TCVector<NStr::CStr> f_StringArray() const &;
 		NContainer::TCVector<NStr::CStr> f_StringArray() &&;
 
@@ -225,12 +225,12 @@ namespace NMib::NEncoding
 		//
 		// Object helpers
 		// ==============
-		CValue const *f_GetMember(NStr::CStr const &_Name) const;
-		CValue *f_GetMember(NStr::CStr const &_Name);
-		CValue const *f_GetMember(NStr::CStr const &_Name, EJsonType _Type) const;
-		CValue *f_GetMember(NStr::CStr const &_Name, EJsonType _Type);
-		CValue &operator [] (NStr::CStr const &_Name);
-		CValue const &operator [] (NStr::CStr const &_Name) const;
+		DMibReturnsPart() CValue const *f_GetMember(NStr::CStr const &_Name) const;
+		DMibReturnsPart() CValue *f_GetMember(NStr::CStr const &_Name);
+		DMibReturnsPart() CValue const *f_GetMember(NStr::CStr const &_Name, EJsonType _Type) const;
+		DMibReturnsPart() CValue *f_GetMember(NStr::CStr const &_Name, EJsonType _Type);
+		DMibReturnsPart() CValue &operator [] (NStr::CStr const &_Name);
+		DMibReturnsPart() CValue const &operator [] (NStr::CStr const &_Name) const;
 		CValue &operator () (NStr::CStr const &_Name);
 		bool f_RemoveMember(NStr::CStr const &_Name);
 		CValue f_GetMemberValue(NStr::CStr const &_Name, CValue const &_Default) const;
@@ -246,10 +246,10 @@ namespace NMib::NEncoding
 		void f_SetLen(umint _Len);
 
 		template <typename tf_CType>
-		CValue &f_Insert(tf_CType &&_Value);
-		CValue &f_Insert();
-		CValue const &operator [] (umint _Index) const;
-		CValue &operator [] (umint _Index);
+		DMibReturnsPart() CValue &f_Insert(tf_CType && _Value);
+		DMibReturnsPart() CValue &f_Insert();
+		DMibReturnsPart() CValue const &operator [] (umint _Index) const;
+		DMibReturnsPart() CValue &operator [] (umint _Index);
 
 		//
 		// Formatting
@@ -364,10 +364,10 @@ namespace NMib::NEncoding
 		bool operator == (TCJsonObject const &_Right) const noexcept;
 		COrdering_Partial operator <=> (TCJsonObject const &_Right) const noexcept;
 
-		t_CJsonValue const *f_GetMember(NStr::CStr const &_Name) const;
-		t_CJsonValue *f_GetMember(NStr::CStr const &_Name);
-		t_CJsonValue const *f_GetMember(NStr::CStr const &_Name, EJsonType _Type) const;
-		t_CJsonValue *f_GetMember(NStr::CStr const &_Name, EJsonType _Type);
+		DMibReturnsPart() t_CJsonValue const *f_GetMember(NStr::CStr const &_Name) const;
+		DMibReturnsPart() t_CJsonValue *f_GetMember(NStr::CStr const &_Name);
+		DMibReturnsPart() t_CJsonValue const *f_GetMember(NStr::CStr const &_Name, EJsonType _Type) const;
+		DMibReturnsPart() t_CJsonValue *f_GetMember(NStr::CStr const &_Name, EJsonType _Type);
 		t_CJsonValue f_GetMemberValue(NStr::CStr const &_Name, t_CJsonValue const &_Default) const;
 		t_CJsonValue f_GetMemberValue(NStr::CStr const &_Name, t_CJsonValue &&_Default) const;
 		CObjectEntry &f_CreateMemberEntry(NStr::CStr const &_Name);
@@ -375,8 +375,8 @@ namespace NMib::NEncoding
 		t_CJsonValue &f_CreateMember(NStr::CStr const &_Name);
 		t_CJsonValue &f_CreateMember(NStr::CStr &&_Name);
 
-		t_CJsonValue &operator [] (NStr::CStr const &_Name);
-		t_CJsonValue const &operator [] (NStr::CStr const &_Name) const;
+		DMibReturnsPart() t_CJsonValue &operator [] (NStr::CStr const &_Name);
+		DMibReturnsPart() t_CJsonValue const &operator [] (NStr::CStr const &_Name) const;
 		t_CJsonValue &operator () (NStr::CStr const &_Name);
 
 		bool f_RemoveMember(NStr::CStr const &_Name);
@@ -413,10 +413,10 @@ namespace NMib::NEncoding
 		CSortedDestructiveIterator f_SortedDestructiveIterator() &&;
 
 		// Insert extracted entry (returns existing value if key exists)
-		t_CJsonValue &f_Insert(CObjectEntryHandle &&_Handle);
+		DMibReturnsPart() t_CJsonValue &f_Insert(CObjectEntryHandle && _Handle);
 
 		// Insert extracted entry, replacing value if key exists
-		t_CJsonValue &f_InsertOrAssign(CObjectEntryHandle &&_Handle);
+		DMibReturnsPart() t_CJsonValue &f_InsertOrAssign(CObjectEntryHandle && _Handle);
 
 	private:
 		using CJsonValue = t_CJsonValue;
@@ -467,10 +467,10 @@ namespace NMib::NEncoding
 
 		NStr::CStr &f_Name() noexcept;
 		NStr::CStr const &f_Name() const noexcept;
-		NStr::CStr &f_Key() noexcept;
-		NStr::CStr const &f_Key() const noexcept;
-		CJsonValue &f_Value() noexcept;
-		CJsonValue const &f_Value() const noexcept;
+		DMibReturnsPart() NStr::CStr &f_Key() noexcept;
+		DMibReturnsPart() NStr::CStr const &f_Key() const noexcept;
+		DMibReturnsPart() CJsonValue &f_Value() noexcept;
+		DMibReturnsPart() CJsonValue const &f_Value() const noexcept;
 
 	private:
 		using CObjects = typename t_CJsonObject::CObjects;

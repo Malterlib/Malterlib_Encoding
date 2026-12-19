@@ -143,8 +143,8 @@ namespace NMib::NEncoding::NPrivate
 		void f_Consume(tf_CStream &_Stream);
 
 		void f_ClearScalarMetadata();
-		CYamlValueStringMetadata const &f_StringMetadata() const;
-		CYamlValueStringMetadata &f_StringMetadata();
+		DMibReturnsPart() CYamlValueStringMetadata const &f_StringMetadata() const;
+		DMibReturnsPart() CYamlValueStringMetadata &f_StringMetadata();
 		void f_PruneStringMetadata();
 
 		NStorage::TCUniquePointer<CYamlValueStringMetadata> m_pStringMetadata;
@@ -167,8 +167,8 @@ namespace NMib::NEncoding::NPrivate
 		template <typename tf_CStream>
 		void f_Consume(tf_CStream &_Stream);
 
-		CYamlKeyStringMetadata const &f_StringMetadata() const;
-		CYamlKeyStringMetadata &f_StringMetadata();
+		DMibReturnsPart() CYamlKeyStringMetadata const &f_StringMetadata() const;
+		DMibReturnsPart() CYamlKeyStringMetadata &f_StringMetadata();
 		void f_PruneStringMetadata();
 
 		NStorage::TCUniquePointer<CYamlKeyStringMetadata> m_pStringMetadata;
@@ -209,9 +209,9 @@ namespace NMib::NEncoding::NPrivate
 		COrdering_Partial operator <=> (TCObjectEntry const &_Right) const noexcept;
 
 		NStr::CStr const &f_Name() const;
-		NStr::CStr const &f_Key() const;
-		t_CJsonValue &f_Value();
-		t_CJsonValue const &f_Value() const;
+		DMibReturnsPart() NStr::CStr const &f_Key() const;
+		DMibReturnsPart() t_CJsonValue &f_Value();
+		DMibReturnsPart() t_CJsonValue const &f_Value() const;
 
 		TCJsonKeyTriviaView<TCObjectEntry> f_KeyTrivia()
 			requires (mc_bPreserveComments)
