@@ -246,7 +246,7 @@ namespace NMib::NEncoding
 		void f_SetLen(umint _Len);
 
 		template <typename tf_CType>
-		DMibReturnsPart() CValue &f_Insert(tf_CType && _Value);
+		CValue &f_Insert(tf_CType &&_Value);
 		DMibReturnsPart() CValue &f_Insert();
 		DMibReturnsPart() CValue const &operator [] (umint _Index) const;
 		DMibReturnsPart() CValue &operator [] (umint _Index);
@@ -413,10 +413,10 @@ namespace NMib::NEncoding
 		CSortedDestructiveIterator f_SortedDestructiveIterator() &&;
 
 		// Insert extracted entry (returns existing value if key exists)
-		DMibReturnsPart() t_CJsonValue &f_Insert(CObjectEntryHandle && _Handle);
+		t_CJsonValue &f_Insert(CObjectEntryHandle &&_Handle);
 
 		// Insert extracted entry, replacing value if key exists
-		DMibReturnsPart() t_CJsonValue &f_InsertOrAssign(CObjectEntryHandle && _Handle);
+		t_CJsonValue &f_InsertOrAssign(CObjectEntryHandle &&_Handle);
 
 	private:
 		using CJsonValue = t_CJsonValue;
@@ -465,8 +465,8 @@ namespace NMib::NEncoding
 		[[nodiscard]] bool f_IsEmpty() const noexcept;
 		[[nodiscard]] explicit operator bool () const noexcept;
 
-		NStr::CStr &f_Name() noexcept;
-		NStr::CStr const &f_Name() const noexcept;
+		DMibReturnsPart() NStr::CStr &f_Name() noexcept;
+		DMibReturnsPart() NStr::CStr const &f_Name() const noexcept;
 		DMibReturnsPart() NStr::CStr &f_Key() noexcept;
 		DMibReturnsPart() NStr::CStr const &f_Key() const noexcept;
 		DMibReturnsPart() CJsonValue &f_Value() noexcept;

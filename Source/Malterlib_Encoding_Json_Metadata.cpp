@@ -60,7 +60,9 @@ namespace NMib::NEncoding::NPrivate
 	{
 		// All metadata members are constexpr-constructible, so this can stay in static storage without runtime setup.
 		static constexpr CYamlValueStringMetadata c_Empty;
-		return m_pStringMetadata ? *m_pStringMetadata : c_Empty;
+		if (m_pStringMetadata)
+			return *m_pStringMetadata;
+		return fg_Unannotated(c_Empty);
 	}
 
 	CYamlValueStringMetadata &CYamlValueMetadataSlots::f_StringMetadata()
@@ -109,7 +111,9 @@ namespace NMib::NEncoding::NPrivate
 	{
 		// All metadata members are constexpr-constructible, so this can stay in static storage without runtime setup.
 		static constexpr CYamlKeyStringMetadata c_Empty;
-		return m_pStringMetadata ? *m_pStringMetadata : c_Empty;
+		if (m_pStringMetadata)
+			return *m_pStringMetadata;
+		return fg_Unannotated(c_Empty);
 	}
 
 	CYamlKeyStringMetadata &CYamlKeyMetadataSlots::f_StringMetadata()

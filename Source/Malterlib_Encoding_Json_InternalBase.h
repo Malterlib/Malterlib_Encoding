@@ -208,7 +208,7 @@ namespace NMib::NEncoding::NPrivate
 		bool operator == (TCObjectEntry const &_Right) const noexcept;
 		COrdering_Partial operator <=> (TCObjectEntry const &_Right) const noexcept;
 
-		NStr::CStr const &f_Name() const;
+		DMibReturnsPart() NStr::CStr const &f_Name() const;
 		DMibReturnsPart() NStr::CStr const &f_Key() const;
 		DMibReturnsPart() t_CJsonValue &f_Value();
 		DMibReturnsPart() t_CJsonValue const &f_Value() const;
