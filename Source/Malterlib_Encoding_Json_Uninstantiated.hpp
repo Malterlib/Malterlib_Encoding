@@ -172,7 +172,7 @@ namespace NMib::NEncoding
 
 	template <typename t_CJsonValue, EJsonContainerFlag t_ContainerFlags>
 	template <typename tf_FOnObject>
-	void TCJsonObject<t_CJsonValue, t_ContainerFlags>::f_ExtractAll(tf_FOnObject &&_fOnObject)
+	void TCJsonObject<t_CJsonValue, t_ContainerFlags>::f_ExtractAll(DMibRunsGivenFunctionInPlace tf_FOnObject &&_fOnObject)
 	{
 		if constexpr (mc_bOrdered)
 		{

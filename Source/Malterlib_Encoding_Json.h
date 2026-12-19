@@ -396,7 +396,7 @@ namespace NMib::NEncoding
 		;
 
 		template <typename tf_FOnObject>
-		void f_ExtractAll(tf_FOnObject &&_fOnObject);
+		void f_ExtractAll(DMibRunsGivenFunctionInPlace tf_FOnObject &&_fOnObject);
 
 		bool f_IsEmpty() const;
 
