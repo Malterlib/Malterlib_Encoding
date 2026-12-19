@@ -370,9 +370,9 @@ namespace NMib::NEncoding
 		DMibReturnsPart() t_CJsonValue *f_GetMember(NStr::CStr const &_Name, EJsonType _Type);
 		t_CJsonValue f_GetMemberValue(NStr::CStr const &_Name, t_CJsonValue const &_Default) const;
 		t_CJsonValue f_GetMemberValue(NStr::CStr const &_Name, t_CJsonValue &&_Default) const;
-		CObjectEntry &f_CreateMemberEntry(NStr::CStr const &_Name);
+		DMibReturnsPart() CObjectEntry &f_CreateMemberEntry(NStr::CStr const &_Name);
 		CObjectEntry &f_CreateMemberEntry(NStr::CStr &&_Name);
-		t_CJsonValue &f_CreateMember(NStr::CStr const &_Name);
+		DMibReturnsPart() t_CJsonValue &f_CreateMember(NStr::CStr const &_Name);
 		t_CJsonValue &f_CreateMember(NStr::CStr &&_Name);
 
 		DMibReturnsPart() t_CJsonValue &operator [] (NStr::CStr const &_Name);
@@ -422,7 +422,7 @@ namespace NMib::NEncoding
 		using CJsonValue = t_CJsonValue;
 
 		CObjects mp_Objects;
-		DMibNoUniqueAddress CObjectsTree mp_ObjectTree;
+		DMibNoUniqueAddress DMibOwnsLinked CObjectsTree mp_ObjectTree;
 	};
 
 #ifndef DDocumentation_Doxygen
