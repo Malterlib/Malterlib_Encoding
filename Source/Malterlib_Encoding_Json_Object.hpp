@@ -444,7 +444,7 @@ namespace NMib::NEncoding
 	template <typename t_CJsonObject>
 	NStr::CStr &TCJsonObjectEntryHandle<t_CJsonObject>::f_Name() noexcept
 	{
-		return const_cast<NStr::CStr &>(mp_ListHandle->f_Name());
+		return mp_ListHandle->mp_Name;
 	}
 
 	template <typename t_CJsonObject>
@@ -456,7 +456,7 @@ namespace NMib::NEncoding
 	template <typename t_CJsonObject>
 	NStr::CStr &TCJsonObjectEntryHandle<t_CJsonObject>::f_Key() noexcept
 	{
-		return const_cast<NStr::CStr &>(mp_ListHandle->f_Key());
+		return mp_ListHandle->mp_Name;
 	}
 
 	template <typename t_CJsonObject>

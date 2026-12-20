@@ -28,6 +28,9 @@ namespace NMib::NEncoding
 	template <typename t_CJsonValue, EJsonContainerFlag t_ContainerFlags>
 	struct TCJsonObject;
 
+	template <typename t_CJsonObject>
+	struct TCJsonObjectEntryHandle;
+
 	template <typename t_CParent>
 	struct TCJsonValue;
 
@@ -238,6 +241,9 @@ namespace NMib::NEncoding::NPrivate
 	protected:
 		template <typename t_CJsonValue2, EJsonContainerFlag t_ContainerFlags2>
 		friend struct NEncoding::TCJsonObject;
+
+		template <typename t_CJsonObject2>
+		friend struct NEncoding::TCJsonObjectEntryHandle;
 
 		template <typename t_CObjectEntry2>
 		friend struct NEncoding::TCJsonKeyTriviaConstView;

@@ -306,7 +306,10 @@ namespace NMib::NEncoding::NPrivate
 		{
 			uint8 KeyUserData;
 			_Stream >> KeyUserData;
-			const_cast<NStr::CStr &>(f_Name()).f_SetUserData(KeyUserData);
+			if constexpr (mc_bOrdered)
+				this->mp_Name.f_SetUserData(KeyUserData);
+			else
+				const_cast<NStr::CStr &>(f_Name()).f_SetUserData(KeyUserData);
 			_Stream >> mp_KeyTrivia;
 		}
 
