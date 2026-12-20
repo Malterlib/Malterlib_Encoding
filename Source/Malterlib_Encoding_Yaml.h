@@ -17,7 +17,7 @@ namespace NMib::NEncoding
 	template <typename t_CValueBase>
 	struct TCYamlConstView
 	{
-		explicit TCYamlConstView(t_CValueBase const &_Value);
+		explicit TCYamlConstView(DMibKeepsArgument t_CValueBase const &_Value);
 
 		NStr::CStr const &f_Anchor() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
@@ -184,7 +184,7 @@ namespace NMib::NEncoding
 	template <typename t_CObjectEntry>
 	struct TCYamlKeyConstView
 	{
-		explicit TCYamlKeyConstView(t_CObjectEntry const &_Entry);
+		explicit TCYamlKeyConstView(DMibKeepsArgument t_CObjectEntry const &_Entry);
 
 		NStr::CStr const &f_Anchor() const
 			requires (t_CObjectEntry::mc_bPreserveYamlMetadata)

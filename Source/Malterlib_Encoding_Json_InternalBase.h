@@ -186,7 +186,7 @@ namespace NMib::NEncoding::NPrivate
 
 		struct CCompare
 		{
-			inline_small NStr::CStr const &operator () (CObjectEntryBase const &_Node) const;
+			inline_small NStr::CStr const &operator () (DMibReturnsPart() CObjectEntryBase const &_Node) const;
 		};
 
 		CObjectEntryBase();

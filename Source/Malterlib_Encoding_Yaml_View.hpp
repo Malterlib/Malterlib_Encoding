@@ -6,7 +6,7 @@
 namespace NMib::NEncoding
 {
 	template <typename t_CValueBase>
-	TCYamlConstView<t_CValueBase>::TCYamlConstView(t_CValueBase const &_Value)
+	TCYamlConstView<t_CValueBase>::TCYamlConstView(DMibKeepsArgument t_CValueBase const &_Value)
 		: mp_Value(_Value)
 	{
 	}
@@ -422,7 +422,7 @@ namespace NMib::NEncoding
 	}
 
 	template <typename t_CObjectEntry>
-	TCYamlKeyConstView<t_CObjectEntry>::TCYamlKeyConstView(t_CObjectEntry const &_Entry)
+	TCYamlKeyConstView<t_CObjectEntry>::TCYamlKeyConstView(DMibKeepsArgument t_CObjectEntry const &_Entry)
 		: mp_Entry(_Entry)
 	{
 	}

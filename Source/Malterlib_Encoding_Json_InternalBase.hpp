@@ -5,7 +5,7 @@
 
 namespace NMib::NEncoding::NPrivate
 {
-	inline NStr::CStr const &CObjectEntryBase::CCompare::operator () (CObjectEntryBase const &_Node) const
+	inline NStr::CStr const &CObjectEntryBase::CCompare::operator () (DMibReturnsPart() CObjectEntryBase const &_Node) const
 	{
 		return _Node.mp_Name;
 	}

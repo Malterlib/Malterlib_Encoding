@@ -8,7 +8,7 @@ namespace NMib::NEncoding
 	template <typename t_CValueBase>
 	struct TCJsonTriviaConstView
 	{
-		explicit TCJsonTriviaConstView(t_CValueBase const &_Value);
+		explicit TCJsonTriviaConstView(DMibKeepsArgument t_CValueBase const &_Value);
 
 		NStr::CStr const &f_Leading() const
 			requires (t_CValueBase::mc_bPreserveComments)
@@ -99,7 +99,7 @@ namespace NMib::NEncoding
 	template <typename t_CObjectEntry>
 	struct TCJsonKeyTriviaConstView
 	{
-		explicit TCJsonKeyTriviaConstView(t_CObjectEntry const &_Entry);
+		explicit TCJsonKeyTriviaConstView(DMibKeepsArgument t_CObjectEntry const &_Entry);
 
 		NStr::CStr const &f_Leading() const
 			requires (t_CObjectEntry::mc_bPreserveComments)

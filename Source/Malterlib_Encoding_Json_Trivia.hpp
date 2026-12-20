@@ -8,7 +8,7 @@
 namespace NMib::NEncoding
 {
 	template <typename t_CValueBase>
-	TCJsonTriviaConstView<t_CValueBase>::TCJsonTriviaConstView(t_CValueBase const &_Value)
+	TCJsonTriviaConstView<t_CValueBase>::TCJsonTriviaConstView(DMibKeepsArgument t_CValueBase const &_Value)
 		: mp_Value(_Value)
 	{
 	}
@@ -195,7 +195,7 @@ namespace NMib::NEncoding
 	}
 
 	template <typename t_CObjectEntry>
-	TCJsonKeyTriviaConstView<t_CObjectEntry>::TCJsonKeyTriviaConstView(t_CObjectEntry const &_Entry)
+	TCJsonKeyTriviaConstView<t_CObjectEntry>::TCJsonKeyTriviaConstView(DMibKeepsArgument t_CObjectEntry const &_Entry)
 		: mp_Entry(_Entry)
 	{
 	}
