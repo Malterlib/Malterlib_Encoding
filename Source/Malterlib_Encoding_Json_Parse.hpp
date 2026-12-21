@@ -730,7 +730,7 @@ namespace NMib::NEncoding::NJson
 	}
 
 	template <uch8 tf_QuoteCharacter, EParseJsonStringFlag tf_Flags, typename tf_CParseContext, typename tf_FExtraParse>
-	static bool fg_ParseJsonString(NStr::CStr &o_String, uch8 const * &o_pParse, tf_CParseContext &_Context, tf_FExtraParse &&_fExtraParse)
+	static bool fg_ParseJsonString(NStr::CStr &o_String, uch8 const * &o_pParse, tf_CParseContext &_Context, DMibRunsGivenFunctionInPlace tf_FExtraParse &&_fExtraParse)
 	{
 		using namespace NStr;
 		uch8 const *pParse = o_pParse;
