@@ -991,6 +991,22 @@ namespace
 				DMibExpect(TaggedBlockScalar.f_ToStringYaml(), ==, "text: !Thing |-\n  hi\n");
 			};
 
+			DMibTestCategory("BlockScalarStripWithoutContent")
+			{
+				for (NStr::CStr Header : {"text: |-", "text: >-"})
+				{
+					DMibTestPath(Header);
+
+					DMibExpect(CJsonWithMeta::fs_FromStringYamlBlock(Header)["text"].f_String(), ==, "");
+					DMibExpect(CJsonWithMeta::fs_FromStringYamlBlock(Header + "\n")["text"].f_String(), ==, "");
+					DMibExpect(CJsonWithMeta::fs_FromStringYamlBlock(Header + "\n\n\n")["text"].f_String(), ==, "");
+
+					auto Followed = CJsonWithMeta::fs_FromStringYamlBlock(Header + "\nnext: value\n");
+					DMibExpect(Followed["text"].f_String(), ==, "");
+					DMibExpect(Followed["next"].f_String(), ==, "value");
+				}
+			};
+
 			DMibTestCategory("RegressionCompactAndWrappers")
 			{
 				auto Compact = CJsonWithMeta::fs_FromStringYamlBlock

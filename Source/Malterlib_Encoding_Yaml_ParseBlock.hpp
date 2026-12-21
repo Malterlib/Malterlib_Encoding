@@ -314,8 +314,11 @@ namespace NMib::NEncoding::NYaml
 			while (nLen > 0 && pReturn[nLen - 1] == '\n')
 				--nLen;
 
-			Return.f_GetStrWritable()[nLen] = 0;
-			Return.f_SetStrLen(nLen);
+			if (nLen < Return.f_GetLen())
+			{
+				Return.f_GetStrWritable()[nLen] = 0;
+				Return.f_SetStrLen(nLen);
+			}
 		}
 		else if (o_ChompIndicator != '+')
 		{
