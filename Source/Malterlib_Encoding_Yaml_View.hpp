@@ -63,21 +63,21 @@ namespace NMib::NEncoding
 	}
 
 	template <typename t_CValueBase>
-	NStr::CStr const &TCYamlConstView<t_CValueBase>::f_LeadingComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlConstView<t_CValueBase>::f_LeadingComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
 		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_LeadingComment;
 	}
 
 	template <typename t_CValueBase>
-	NStr::CStr const &TCYamlConstView<t_CValueBase>::f_LineComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlConstView<t_CValueBase>::f_LineComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
 		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_LineComment;
 	}
 
 	template <typename t_CValueBase>
-	NStr::CStr const &TCYamlConstView<t_CValueBase>::f_TrailingComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlConstView<t_CValueBase>::f_TrailingComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
 		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_TrailingComment;
@@ -189,21 +189,21 @@ namespace NMib::NEncoding
 	}
 
 	template <typename t_CValueBase>
-	NStr::CStr const &TCYamlView<t_CValueBase>::f_LeadingComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlView<t_CValueBase>::f_LeadingComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
 		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_LeadingComment;
 	}
 
 	template <typename t_CValueBase>
-	NStr::CStr const &TCYamlView<t_CValueBase>::f_LineComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlView<t_CValueBase>::f_LineComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
 		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_LineComment;
 	}
 
 	template <typename t_CValueBase>
-	NStr::CStr const &TCYamlView<t_CValueBase>::f_TrailingComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlView<t_CValueBase>::f_TrailingComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
 		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_TrailingComment;
@@ -479,14 +479,14 @@ namespace NMib::NEncoding
 	}
 
 	template <typename t_CObjectEntry>
-	NStr::CStr const &TCYamlKeyConstView<t_CObjectEntry>::f_LeadingComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlKeyConstView<t_CObjectEntry>::f_LeadingComment() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
 		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_LeadingComment;
 	}
 
 	template <typename t_CObjectEntry>
-	NStr::CStr const &TCYamlKeyConstView<t_CObjectEntry>::f_LineComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlKeyConstView<t_CObjectEntry>::f_LineComment() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
 		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_LineComment;
@@ -570,14 +570,14 @@ namespace NMib::NEncoding
 	}
 
 	template <typename t_CObjectEntry>
-	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_LeadingComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_LeadingComment() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
 		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_LeadingComment;
 	}
 
 	template <typename t_CObjectEntry>
-	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_LineComment() const
+	DMibReturnsReachable() NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_LineComment() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
 		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_LineComment;

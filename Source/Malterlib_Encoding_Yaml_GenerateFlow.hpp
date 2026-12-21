@@ -746,19 +746,19 @@ namespace NMib::NEncoding::NYaml
 	void fg_GenerateYamlBlockComment(tf_CStr &o_String, NStr::CStr const &_Comment, umint _Depth, ch8 const *_pPrettySeparator);
 
 	template <typename tf_CYamlView>
-	NStr::CStr const &fg_YamlLeadingCommentForGeneration(tf_CYamlView const &_Yaml)
+	NStr::CStr const &fg_YamlLeadingCommentForGeneration(DMibReturnsReachable() tf_CYamlView const &_Yaml)
 	{
 		return _Yaml.f_LeadingComment();
 	}
 
 	template <typename tf_CYamlView>
-	NStr::CStr const &fg_YamlLineCommentForGeneration(tf_CYamlView const &_Yaml)
+	NStr::CStr const &fg_YamlLineCommentForGeneration(DMibReturnsReachable() tf_CYamlView const &_Yaml)
 	{
 		return _Yaml.f_LineComment();
 	}
 
 	template <typename tf_CYamlView>
-	NStr::CStr const &fg_YamlTrailingCommentForGeneration(tf_CYamlView const &_Yaml)
+	NStr::CStr const &fg_YamlTrailingCommentForGeneration(DMibReturnsReachable() tf_CYamlView const &_Yaml)
 	{
 		return _Yaml.f_TrailingComment();
 	}

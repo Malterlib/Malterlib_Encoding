@@ -40,13 +40,13 @@ namespace NMib::NEncoding
 		NStr::CStr const &f_TagResolved() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LeadingComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LeadingComment() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LineComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LineComment() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_TrailingComment() const
+		DMibReturnsReachable() NStr::CStr const &f_TrailingComment() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
 		EYamlScalarStyle f_ScalarStyle() const
@@ -100,13 +100,13 @@ namespace NMib::NEncoding
 		NStr::CStr const &f_TagResolved() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LeadingComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LeadingComment() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LineComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LineComment() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_TrailingComment() const
+		DMibReturnsReachable() NStr::CStr const &f_TrailingComment() const
 			requires (t_CValueBase::mc_bPreserveYamlMetadata)
 		;
 		EYamlScalarStyle f_ScalarStyle() const
@@ -207,10 +207,10 @@ namespace NMib::NEncoding
 		NStr::CStr const &f_TagResolved() const
 			requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LeadingComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LeadingComment() const
 			requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LineComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LineComment() const
 			requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 		;
 		EYamlScalarStyle f_ScalarStyle() const
@@ -252,10 +252,10 @@ namespace NMib::NEncoding
 		NStr::CStr const &f_TagResolved() const
 			requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LeadingComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LeadingComment() const
 			requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 		;
-		NStr::CStr const &f_LineComment() const
+		DMibReturnsReachable() NStr::CStr const &f_LineComment() const
 			requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 		;
 		EYamlScalarStyle f_ScalarStyle() const
