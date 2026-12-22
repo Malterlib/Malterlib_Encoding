@@ -37,6 +37,14 @@ namespace
 		}
 
 		{
+			DMibTestPath("IntoItself");
+			tf_CJson Value = _Source;
+			tf_CJson const Copy = _Source;
+			Value["Child"] = Value;
+			DMibExpect(_fToString(Value["Child"]), ==, _fToString(Copy));
+		}
+
+		{
 			DMibTestPath("ToItself");
 			tf_CJson Value = Child;
 			auto &Alias = Value;
@@ -60,6 +68,8 @@ namespace
 			;
 		};
 
+		// The comments are strings that the source of the test shares, so this suite passes also when they are read after their end. Only a check of the
+		// addresses that are read shows that.
 		DMibTestSuite("Comments")
 		{
 			fg_TestAssign
