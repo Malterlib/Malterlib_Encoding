@@ -69,6 +69,9 @@ namespace NMib::NEncoding::NYaml
 
 		while (*pParse && *pParse != ']')
 		{
+			if (*pParse == ',')
+				fg_ThrowYamlParseError(_Context, "Empty entry in YAML flow sequence", pParse);
+
 			auto &Child = o_Value.f_Insert();
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
@@ -167,8 +170,7 @@ namespace NMib::NEncoding::NYaml
 					KeyAnchorName = fg_ParseYamlName(pParse, _Context);
 				}
 
-				while (*pParse == ' ' || *pParse == '\t')
-					++pParse;
+				fg_ParseYamlWhiteSpaceAndComments(pParse, _Context, PendingLeadingComment);
 			}
 
 			if (*pParse == '\'')
@@ -215,6 +217,9 @@ namespace NMib::NEncoding::NYaml
 						break;
 					++pParse;
 				}
+
+				if (pParse != pKeyTextStart && fg_IsYamlIndicatorBeforePlainScalar(pKeyTextStart, true))
+					fg_ThrowYamlParseError(_Context, "This indicator cannot start a YAML plain scalar", pKeyTextStart);
 
 				Key = fg_MakeYamlTrimmedString(pKeyTextStart, pParse);
 			}
@@ -339,40 +344,19 @@ namespace NMib::NEncoding::NYaml
 		CMetadataString LeadingComment;
 		fg_ParseYamlWhiteSpaceAndComments(pParse, _Context, LeadingComment);
 
+		if (_Context.m_nFlowDepth == 0 && fg_AtYamlDocumentMarker(pParse, _Context.m_pStartParse))
+		{
+			o_Value = nullptr;
+			bSuccessful = true;
+			return;
+		}
+
 		if constexpr (tf_CParseContext::mc_bAllowBlockStyle)
 		{
-			if (fg_AtYamlLineStart(pParse, _Context.m_pStartParse))
+			if (_Context.m_nFlowDepth == 0 && fg_AtYamlLineStart(pParse, _Context.m_pStartParse))
 			{
 				auto pLine = pParse + fg_GetYamlLineIndent(pParse, _Context);
-				bool bHasColonOnLine = false;
-
-				for (auto pColonScan = pLine; *pColonScan && *pColonScan != '\r' && *pColonScan != '\n'; ++pColonScan)
-				{
-					if (*pColonScan == '#' && (pColonScan == pLine || pColonScan[-1] == ' ' || pColonScan[-1] == '\t'))
-						break;
-
-					if (*pColonScan == '\'' || *pColonScan == '"')
-					{
-						auto Quote = *pColonScan++;
-
-						while (*pColonScan && *pColonScan != '\r' && *pColonScan != '\n')
-						{
-							if (*pColonScan == '\\' && Quote == '"' && pColonScan[1])
-								pColonScan += 2;
-							else if (*pColonScan++ == Quote)
-								break;
-						}
-
-						if (!*pColonScan || *pColonScan == '\r' || *pColonScan == '\n')
-							break;
-					}
-
-					if (*pColonScan == ':' && fg_IsYamlSeparation(pColonScan[1]))
-					{
-						bHasColonOnLine = true;
-						break;
-					}
-				}
+				bool bHasColonOnLine = fg_YamlLineHasMappingIndicator(pLine);
 
 				bool bPrefixedFlowNode = false;
 				bool bPrefixedBlockNode = false;
@@ -419,13 +403,14 @@ namespace NMib::NEncoding::NYaml
 				if
 				(
 					(pLine[0] == '-' && fg_IsYamlSeparation(pLine[1]))
+					|| (pLine[0] == '?' && fg_IsYamlSeparation(pLine[1]))
 					|| pLine[0] == '|'
 					|| pLine[0] == '>'
 					|| bPrefixedBlockNode
 					|| (*pLine && *pLine != '{' && *pLine != '[' && *pLine != '*' && !bPrefixedFlowNode && bHasColonOnLine)
 				)
 				{
-					fg_ParseYamlBlockNode(o_Value, pParse, _Context, _Anchors, fg_GetYamlLineIndent(pParse, _Context));
+					fg_ParseYamlBlockNode(o_Value, pParse, _Context, _Anchors, fg_GetYamlLineIndent(pParse, _Context), 0);
 
 					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 					{
@@ -440,7 +425,7 @@ namespace NMib::NEncoding::NYaml
 		}
 		else
 		{
-			if (fg_AtYamlLineStart(pParse, _Context.m_pStartParse))
+			if (_Context.m_nFlowDepth == 0 && fg_AtYamlLineStart(pParse, _Context.m_pStartParse))
 			{
 				auto pLine = pParse + fg_GetYamlLineIndent(pParse, _Context);
 				if (*pLine == '|' || *pLine == '>')
@@ -448,14 +433,9 @@ namespace NMib::NEncoding::NYaml
 
 				if (*pLine && *pLine != '{' && *pLine != '[' && *pLine != '!' && *pLine != '&')
 				{
-					if (*pLine == '-' && fg_IsYamlSeparation(pLine[1]))
+					bool bBlockIndicator = (*pLine == '-' || *pLine == '?') && fg_IsYamlSeparation(pLine[1]);
+					if (bBlockIndicator || fg_YamlLineHasMappingIndicator(pLine))
 						fg_ThrowYamlParseError(_Context, "Block-style YAML is not allowed in this context", pParse);
-
-					for (auto pColonScan = pLine; *pColonScan && *pColonScan != '\r' && *pColonScan != '\n'; ++pColonScan)
-					{
-						if (*pColonScan == ':' && fg_IsYamlSeparation(pColonScan[1]))
-							fg_ThrowYamlParseError(_Context, "Block-style YAML is not allowed in this context", pParse);
-					}
 				}
 			}
 		}
@@ -466,6 +446,7 @@ namespace NMib::NEncoding::NYaml
 		NStr::CStr TagResolved;
 		NStr::CStr RawScalar;
 		EYamlScalarStyle RecordedScalarStyle = EYamlScalarStyle_Unspecified;
+		uch8 const *pPropertyWhitespaceStart = nullptr;
 
 		while (*pParse == '!' || *pParse == '&')
 		{
@@ -477,6 +458,7 @@ namespace NMib::NEncoding::NYaml
 				AnchorName = fg_ParseYamlName(pParse, _Context);
 			}
 
+			pPropertyWhitespaceStart = pParse;
 			while (*pParse == ' ' || *pParse == '\t')
 				++pParse;
 		}
@@ -531,27 +513,109 @@ namespace NMib::NEncoding::NYaml
 			}
 		;
 
-		if (*pParse == '\r' || *pParse == '\n' || *pParse == '#')
-		{
-			if constexpr (!tf_CParseContext::mc_bAllowBlockStyle)
-				fg_ThrowYamlParseError(_Context, "Block-style YAML is not allowed in this context", pParse);
+		CMetadataString PropertyLineComment;
 
-			fg_ConsumeYamlLineEnd(pParse, _Context);
-			fg_ParseYamlBlockNode(o_Value, pParse, _Context, _Anchors, fg_GetYamlLineIndent(pParse, _Context));
-			fg_ApplyYamlTag(o_Value, TagResolved, RawScalar);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+		auto fParseAfterPropertiesLine = [&]() inline_never -> bool
 			{
-				if (!AnchorName.f_IsEmpty())
-					o_Value.f_Yaml().f_SetAnchor(fg_Move(AnchorName));
+				while (*pParse == '\r' || *pParse == '\n' || *pParse == '#')
+				{
+					auto pLineEnd = pParse;
+					if (*pParse == '#' && pPropertyWhitespaceStart)
+						pParse = pPropertyWhitespaceStart;
+					fg_ConsumeYamlLineEnd(pParse, _Context, PropertyLineComment);
+					pPropertyWhitespaceStart = nullptr;
 
-				if (!TagHandle.f_IsEmpty() || !TagResolved.f_IsEmpty())
-					o_Value.f_Yaml().f_SetTag(fg_Move(TagHandle), fg_Move(TagSuffix), fg_Move(TagResolved));
+					CMetadataString ContentLeadingComment;
+					auto pContent = pParse;
+					if (_Context.m_nFlowDepth > 0)
+						fg_ParseYamlWhiteSpaceAndComments(pContent, _Context, ContentLeadingComment);
+					else
+						fg_SkipYamlBlockBlankLines(pContent, _Context, ContentLeadingComment);
 
-				if (!LeadingComment.f_IsEmpty())
-					o_Value.f_Yaml().f_SetLeadingComment(fg_Move(LeadingComment));
+					auto pContentLine = *pContent && _Context.m_nFlowDepth == 0 ? pContent + fg_GetYamlLineIndent(pContent, _Context) : pContent;
+
+					bool bEmpty = _Context.m_nFlowDepth == 0 && (!*pContentLine || fg_AtYamlDocumentMarker(pContent, _Context.m_pStartParse));
+
+					// Properties on the next line can belong to the first key of a block mapping.
+					if (!bEmpty && (*pContentLine == '!' || *pContentLine == '&') && (_Context.m_nFlowDepth > 0 || !fg_YamlLineHasMappingIndicator(pContentLine)))
+					{
+						pParse = pContentLine;
+
+						uch8 const *pWhitespaceStart = nullptr;
+						fg_ParseYamlContentLineProperties(pParse, _Context, AnchorName, TagHandle, TagSuffix, TagResolved, pWhitespaceStart);
+						pPropertyWhitespaceStart = pWhitespaceStart;
+
+						if (!bCloseAnchor && !AnchorName.f_IsEmpty())
+						{
+							iAnchor = _Anchors.f_GetLen();
+							fg_AddAnchor(_Anchors, AnchorName);
+							bCloseAnchor = true;
+						}
+
+						if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+							LeadingComment += ContentLeadingComment;
+
+						if (*pParse == '*')
+							fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pParse);
+
+						continue;
+					}
+
+					// An alias can be the first key of the mapping that carries these properties.
+					bool bAliasStartsBlockMapping = _Context.m_nFlowDepth == 0 && fg_YamlLineHasMappingIndicator(pContentLine);
+					if (!bEmpty && *pContentLine == '*' && (!AnchorName.f_IsEmpty() || !TagResolved.f_IsEmpty()) && !bAliasStartsBlockMapping)
+						fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pContentLine);
+
+					bool bFlowContent = !bEmpty && (*pContentLine == '{' || *pContentLine == '[' || fg_IsYamlScalarContentLine(pContentLine));
+
+					// Keep the original scalar text for tag resolution. Inside a flow collection the line break only separates tokens.
+					if (_Context.m_nFlowDepth > 0 || (bFlowContent && (!tf_CParseContext::mc_bAllowBlockStyle || (!TagResolved.f_IsEmpty() && *pContentLine != '{' && *pContentLine != '['))))
+					{
+						pParse = pContentLine;
+
+						if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+							LeadingComment += ContentLeadingComment;
+
+						break;
+					}
+					else
+					{
+						if (bEmpty)
+							o_Value = nullptr;
+						else if constexpr (tf_CParseContext::mc_bAllowBlockStyle)
+							fg_ParseYamlBlockNode(o_Value, pParse, _Context, _Anchors, fg_GetYamlLineIndent(pParse, _Context), 0);
+						else
+							fg_ThrowYamlParseError(_Context, "Cannot parse this YAML node in flow-only mode", pLineEnd);
+
+						if (o_Value.f_IsString())
+							RawScalar = o_Value.f_String();
+						fg_ApplyYamlTag(o_Value, TagResolved, RawScalar);
+
+						if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+						{
+							if (!AnchorName.f_IsEmpty())
+								o_Value.f_Yaml().f_SetAnchor(fg_Move(AnchorName));
+
+							if (!TagHandle.f_IsEmpty() || !TagResolved.f_IsEmpty())
+								o_Value.f_Yaml().f_SetTag(fg_Move(TagHandle), fg_Move(TagSuffix), fg_Move(TagResolved));
+
+							if (!LeadingComment.f_IsEmpty())
+								o_Value.f_Yaml().f_SetLeadingComment(fg_Move(LeadingComment));
+
+							if (!PropertyLineComment.f_IsEmpty())
+								fg_PrependYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(PropertyLineComment));
+						}
+
+						return true;
+					}
+				}
+
+				return false;
 			}
+		;
 
+		if ((*pParse == '\r' || *pParse == '\n' || *pParse == '#') && fParseAfterPropertiesLine())
+		{
 			bSuccessful = true;
 			return;
 		}
@@ -560,6 +624,16 @@ namespace NMib::NEncoding::NYaml
 			fg_ParseYamlFlowMapping(o_Value, pParse, _Context, _Anchors);
 		else if (*pParse == '[')
 			fg_ParseYamlFlowSequence(o_Value, pParse, _Context, _Anchors);
+		else if (_Context.m_nFlowDepth == 0 && (*pParse == '|' || *pParse == '>'))
+		{
+			if constexpr (tf_CParseContext::mc_bAllowBlockStyle)
+				fg_ParseYamlInlineOrNestedBlockValue(o_Value, pParse, _Context, _Anchors, 0);
+			else
+				fg_ThrowYamlParseError(_Context, "Block-style YAML is not allowed in this context", pParse);
+
+			if (o_Value.f_IsString())
+				RawScalar = o_Value.f_String();
+		}
 		else if (*pParse == '\'')
 		{
 			NStr::CStr String;
@@ -595,8 +669,29 @@ namespace NMib::NEncoding::NYaml
 			NStr::CStr Token;
 			auto pTokenStart = pParse;
 			bool bNeedsFoldedScalar = false;
-			while (*pParse && *pParse != ',' && *pParse != ']' && *pParse != '}')
+
+			// Commas and brackets inside a root plain scalar are literal even in flow-only mode.
+			bool bInFlowCollection = _Context.m_nFlowDepth > 0;
+
+			if (fg_IsYamlIndicatorBeforePlainScalar(pParse, bInFlowCollection))
+				fg_ThrowYamlParseError(_Context, "Unsupported YAML indicator at this position", pParse);
+
+			auto fIsFlowEnd = [bInFlowCollection](uch8 _Character)
+				{
+					return bInFlowCollection && (_Character == ',' || _Character == ']' || _Character == '}');
+				}
+			;
+
+			auto const &PlainStops = bInFlowCollection ? gc_YamlFlowPlainStops : gc_YamlBlockPlainStops;
+
+			while (true)
 			{
+				while (!PlainStops.m_rContains[*pParse])
+					++pParse;
+
+				if (!*pParse || fIsFlowEnd(*pParse))
+					break;
+
 				if (*pParse == '\r' || *pParse == '\n')
 				{
 					bNeedsFoldedScalar = true;
@@ -606,7 +701,7 @@ namespace NMib::NEncoding::NYaml
 				if (*pParse == '#' && (pParse == pTokenStart || pParse[-1] == ' ' || pParse[-1] == '\t'))
 					break;
 
-				if (*pParse == '[' || *pParse == '{')
+				if (bInFlowCollection && (*pParse == '[' || *pParse == '{'))
 					fg_ThrowYamlParseError(_Context, "YAML flow plain scalar cannot contain a flow indicator", pParse);
 
 				if (*pParse == ':' && fg_IsYamlSeparation(pParse[1]))
@@ -669,55 +764,50 @@ namespace NMib::NEncoding::NYaml
 					}
 				;
 
-				while (*pParse && *pParse != ',' && *pParse != ']' && *pParse != '}')
+				while (*pParse && !fIsFlowEnd(*pParse))
 				{
 					auto pRangeStart = pParse;
-					while
-					(
-						*pParse
-						&& *pParse != ','
-						&& *pParse != ']'
-						&& *pParse != '}'
-						&& *pParse != '\r'
-						&& *pParse != '\n'
-						&& *pParse != '#'
-						&& *pParse != '['
-						&& *pParse != '{'
-						&& *pParse != ':'
-					)
-					{
+					while (!PlainStops.m_rContains[*pParse])
 						++pParse;
+
+					auto pRangeEnd = pParse;
+					if (*pParse == '\r' || *pParse == '\n')
+					{
+						while (pRangeEnd > pRangeStart && (pRangeEnd[-1] == ' ' || pRangeEnd[-1] == '\t'))
+							--pRangeEnd;
 					}
 
-					fAppendTokenRange(pRangeStart, pParse);
+					fAppendTokenRange(pRangeStart, pRangeEnd);
 
-					if (!*pParse || *pParse == ',' || *pParse == ']' || *pParse == '}')
+					if (!*pParse || fIsFlowEnd(*pParse))
 						break;
 
 					if (*pParse == '\r' || *pParse == '\n')
 					{
 						auto pNextLine = pParse;
-						if (*pNextLine == '\r')
-							++pNextLine;
+						umint nNextIndent = 0;
+						umint nEmptyLines = fg_SkipYamlLineBreakAndEmptyLines(pNextLine, nNextIndent);
 
-						if (*pNextLine == '\n')
-							++pNextLine;
-
-						if (*pNextLine == '#')
+						if (fg_IsYamlDocumentMarker(pNextLine, '-') || fg_IsYamlDocumentMarker(pNextLine, '.'))
 							break;
 
-						if ((pNextLine[0] == '-' && pNextLine[1] == '-' && pNextLine[2] == '-') || (pNextLine[0] == '.' && pNextLine[1] == '.' && pNextLine[2] == '.'))
+						auto pContent = pNextLine + nNextIndent;
+						while (*pContent == ' ' || *pContent == '\t')
+							++pContent;
+
+						if (!*pContent || *pContent == '#' || fIsFlowEnd(*pContent))
+							break;
+
+						if (bHasTokenOutput)
 						{
-							if (fg_IsYamlSeparation(pNextLine[3]))
-								break;
+							if (nEmptyLines == 0 && LastTokenChar != ' ')
+								fAppendTokenChar(' ');
+
+							for (umint iEmptyLine = 0; iEmptyLine < nEmptyLines; ++iEmptyLine)
+								fAppendTokenChar('\n');
 						}
 
-						if (bHasTokenOutput && LastTokenChar != ' ')
-							fAppendTokenChar(' ');
-
-						pParse = pNextLine;
-						while (*pParse == ' ' || *pParse == '\t')
-							++pParse;
+						pParse = pContent;
 
 						continue;
 					}
@@ -725,7 +815,7 @@ namespace NMib::NEncoding::NYaml
 					if (*pParse == '#' && (pParse == pTokenStart || pParse[-1] == ' ' || pParse[-1] == '\t'))
 						break;
 
-					if (*pParse == '[' || *pParse == '{')
+					if (bInFlowCollection && (*pParse == '[' || *pParse == '{'))
 						fg_ThrowYamlParseError(_Context, "YAML flow plain scalar cannot contain a flow indicator", pParse);
 
 					if (*pParse == ':' && fg_IsYamlSeparation(pParse[1]))
@@ -779,6 +869,9 @@ namespace NMib::NEncoding::NYaml
 
 			if (!LeadingComment.f_IsEmpty())
 				o_Value.f_Yaml().f_SetLeadingComment(fg_Move(LeadingComment));
+
+			if (!PropertyLineComment.f_IsEmpty())
+				fg_PrependYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(PropertyLineComment));
 		}
 
 		bSuccessful = true;

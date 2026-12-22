@@ -218,8 +218,9 @@ namespace NMib::NEncoding::NYaml
 		return 0;
 	}
 
+	// An explicit indentation indicator counts spaces from the parent indentation, which is -1 at the root.
 	template <typename tf_CStr, typename tf_CJson>
-	void fg_GenerateYamlBlockScalar(tf_CStr &o_String, tf_CJson const &_Value, umint _Depth, ch8 const *_pPrettySeparator)
+	void fg_GenerateYamlBlockScalar(tf_CStr &o_String, tf_CJson const &_Value, umint _Depth, smint _ParentDepth, ch8 const *_pPrettySeparator)
 	{
 		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
 		{
@@ -266,8 +267,13 @@ namespace NMib::NEncoding::NYaml
 					auto IndentHint = _Value.f_Yaml().f_BlockIndentHint();
 					if (IndentHint >= 0)
 					{
-						fg_AddYamlBlockIndent(o_String, _Depth, _pPrettySeparator);
-						fg_AddYamlBlockIndentHint(o_String, IndentHint);
+						if (_ParentDepth >= 0)
+						{
+							fg_AddYamlBlockIndent(o_String, umint(_ParentDepth), _pPrettySeparator);
+							fg_AddYamlBlockIndentHint(o_String, IndentHint);
+						}
+						else
+							fg_AddYamlBlockIndentHint(o_String, IndentHint - 1);
 
 						return;
 					}
@@ -325,10 +331,11 @@ namespace NMib::NEncoding::NYaml
 					}
 				)
 				{
-					if (Child.f_IsObject() || Child.f_IsArray())
+					bool bEmitYamlTag = fg_ShouldEmitYamlTag(Child);
+					if ((Child.f_IsObject() || Child.f_IsArray()) && (Child.f_Yaml().f_HasAnchor() || (bEmitYamlTag && Child.f_Yaml().f_HasTag())))
 					{
 						o_String += ' ';
-						fg_GenerateYamlMetadataPrefix(o_String, Child.f_Yaml(), o_pState, fg_ShouldEmitYamlTag(Child));
+						fg_GenerateYamlMetadataPrefix(o_String, Child.f_Yaml(), o_pState, bEmitYamlTag, false);
 					}
 
 					if
@@ -478,7 +485,7 @@ namespace NMib::NEncoding::NYaml
 								fg_GenerateYamlMetadataPrefix(o_String, Child.f_Value().f_Yaml(), o_pState, fg_ShouldEmitYamlTag(Child.f_Value()));
 						}
 
-						fg_GenerateYamlBlockScalar(o_String, Child.f_Value(), _Depth + 1, _pPrettySeparator);
+						fg_GenerateYamlBlockScalar(o_String, Child.f_Value(), _Depth + 1, smint(_Depth), _pPrettySeparator);
 					}
 					else
 					{
@@ -490,7 +497,7 @@ namespace NMib::NEncoding::NYaml
 								fg_GenerateYamlMetadataPrefix(o_String, Child.f_Value().f_Yaml(), o_pState, fg_ShouldEmitYamlTag(Child.f_Value()));
 						}
 
-						fg_GenerateYamlBlockScalar(o_String, Child.f_Value(), _Depth, _pPrettySeparator);
+						fg_GenerateYamlBlockScalar(o_String, Child.f_Value(), _Depth, smint(_Depth), _pPrettySeparator);
 					}
 
 					if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
@@ -503,11 +510,13 @@ namespace NMib::NEncoding::NYaml
 				{
 					if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
 					{
+						// A tag or anchor on the key's line would be part of the comment.
+						auto const &ValueYaml = Child.f_Value().f_Yaml();
+						bool bHasProperties = ValueYaml.f_HasAnchor() || (fg_ShouldEmitYamlTag(Child.f_Value()) && ValueYaml.f_HasTag());
 						if
 						(
 							(Child.f_Value().f_IsObject() || Child.f_Value().f_IsArray())
-							&& Child.f_Value().f_Yaml().f_NodeStyle() == EYamlNodeStyle_Block
-							&& Child.f_Value().f_Yaml().f_HasTag()
+							&& ((ValueYaml.f_NodeStyle() == EYamlNodeStyle_Block && ValueYaml.f_HasTag()) || (bKeyLineComment && bHasProperties))
 						)
 						{
 							o_String += '\n';
@@ -600,7 +609,37 @@ namespace NMib::NEncoding::NYaml
 			}
 			else
 			{
-				o_String += ' ';
+				bool bKeyLineComment = false;
+
+				if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+				{
+					if (!Child.f_KeyYaml().f_LineComment().f_IsEmpty())
+					{
+						fg_GenerateYamlLineComment(o_String, Child.f_KeyYaml());
+						bKeyLineComment = true;
+
+						// The key already implies a null value. It still occupies a position for alias resolution.
+						auto const &ValueYaml = Child.f_Value().f_Yaml();
+						if (Child.f_Value().f_IsNull() && ValueYaml.f_Alias().f_IsEmpty() && !ValueYaml.f_HasAnchor() && !ValueYaml.f_HasTag() && ValueYaml.f_LineComment().f_IsEmpty())
+						{
+							if (o_pState)
+								++o_pState->m_Position;
+
+							o_String += '\n';
+
+							if (!ValueYaml.f_TrailingComment().f_IsEmpty())
+								fg_GenerateYamlBlockComment(o_String, fg_YamlTrailingCommentForGeneration(ValueYaml), _Depth, _pPrettySeparator);
+
+							continue;
+						}
+
+						o_String += '\n';
+						fg_AddYamlBlockIndent(o_String, _Depth + 1, _pPrettySeparator);
+					}
+				}
+
+				if (!bKeyLineComment)
+					o_String += ' ';
 
 				fg_GenerateYamlNode(o_String, Child.f_Value(), _Flags, o_pState, false, false);
 
@@ -660,6 +699,9 @@ namespace NMib::NEncoding::NYaml
 				fg_AddYamlBlockIndent(o_String, _Depth, _pPrettySeparator);
 				fg_GenerateYamlMetadataPrefix(o_String, _Value.f_Yaml(), o_pState, bEmitYamlTag, false);
 
+				if (!_Value.f_Yaml().f_LineComment().f_IsEmpty())
+					fg_GenerateYamlLineComment(o_String, _Value.f_Yaml());
+
 				o_String += '\n';
 				ContentDepth = _Depth + 1;
 			}
@@ -681,7 +723,7 @@ namespace NMib::NEncoding::NYaml
 				fg_AddYamlBlockIndent(o_String, _Depth, _pPrettySeparator);
 				fg_GenerateYamlUserTypeTag(o_String, _Value, o_pState);
 
-				if (_Depth > 0 && !_Value.f_Yaml().f_LineComment().f_IsEmpty())
+				if (!_Value.f_Yaml().f_LineComment().f_IsEmpty())
 					fg_GenerateYamlLineComment(o_String, _Value.f_Yaml());
 
 				o_String += '\n';
@@ -721,7 +763,7 @@ namespace NMib::NEncoding::NYaml
 					fg_GenerateYamlMetadataPrefix(o_String, _Value.f_Yaml(), o_pState, fg_ShouldEmitYamlTag(_Value));
 			}
 
-			fg_GenerateYamlBlockScalar(o_String, _Value, _Depth, _pPrettySeparator);
+			fg_GenerateYamlBlockScalar(o_String, _Value, _Depth, smint(_Depth) - 1, _pPrettySeparator);
 		}
 		else if constexpr
 		(
@@ -759,7 +801,7 @@ namespace NMib::NEncoding::NYaml
 				BinaryText.f_Yaml().f_SetBlockIndentHint(_Value.f_Yaml().f_BlockIndentHint());
 				BinaryText.f_Yaml().f_SetLineComment(fg_TempCopy(_Value.f_Yaml().f_LineComment()));
 
-				fg_GenerateYamlBlockScalar(o_String, BinaryText, _Depth, _pPrettySeparator);
+				fg_GenerateYamlBlockScalar(o_String, BinaryText, _Depth, smint(_Depth) - 1, _pPrettySeparator);
 			}
 			else
 			{
@@ -787,7 +829,7 @@ namespace NMib::NEncoding::NYaml
 							ScalarValue.f_Yaml().f_SetChompIndicator(_Value.f_Yaml().f_ChompIndicator());
 							ScalarValue.f_Yaml().f_SetBlockIndentHint(_Value.f_Yaml().f_BlockIndentHint());
 							ScalarValue.f_Yaml().f_SetLineComment(fg_TempCopy(_Value.f_Yaml().f_LineComment()));
-							fg_GenerateYamlBlockScalar(o_String, ScalarValue, _Depth, _pPrettySeparator);
+							fg_GenerateYamlBlockScalar(o_String, ScalarValue, _Depth, smint(_Depth) - 1, _pPrettySeparator);
 							bGeneratedBlockStyledScalar = true;
 						}
 					}
@@ -840,7 +882,7 @@ namespace NMib::NEncoding::NYaml
 						ScalarValue.f_Yaml().f_SetBlockIndentHint(_Value.f_Yaml().f_BlockIndentHint());
 						ScalarValue.f_Yaml().f_SetLineComment(fg_TempCopy(_Value.f_Yaml().f_LineComment()));
 
-						fg_GenerateYamlBlockScalar(o_String, ScalarValue, _Depth, _pPrettySeparator);
+						fg_GenerateYamlBlockScalar(o_String, ScalarValue, _Depth, smint(_Depth) - 1, _pPrettySeparator);
 
 						bGeneratedBlockStyledScalar = true;
 					}

@@ -571,7 +571,8 @@ namespace NMib::NEncoding::NYaml
 	template <typename tf_CStr, typename tf_CYamlMetadata, typename tf_CGenerationState>
 	void fg_GenerateYamlMetadataPrefix(tf_CStr &o_String, tf_CYamlMetadata const &_Yaml, tf_CGenerationState *o_pState, bool _bEmitTag = true, bool _bTrailingSpace = true)
 	{
-		if (_bEmitTag && (!_Yaml.f_TagHandle().f_IsEmpty() || !_Yaml.f_TagResolved().f_IsEmpty()))
+		bool bEmitTag = _bEmitTag && (!_Yaml.f_TagHandle().f_IsEmpty() || !_Yaml.f_TagResolved().f_IsEmpty());
+		if (bEmitTag)
 		{
 			bool bUseHandle = !_Yaml.f_TagHandle().f_IsEmpty();
 			if (bUseHandle)
@@ -621,21 +622,21 @@ namespace NMib::NEncoding::NYaml
 					o_String += ">";
 				}
 			}
-
-			if (_bTrailingSpace)
-				o_String += ' ';
 		}
 
 		if (_Yaml.f_HasAnchor())
 		{
-			{
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
+			if (bEmitTag)
+				o_String += ' ';
 
-				o_String += '&';
-				o_String += _Yaml.f_Anchor();
-			}
-			o_String += ' ';
+			auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
+
+			o_String += '&';
+			o_String += _Yaml.f_Anchor();
 		}
+
+		if (_bTrailingSpace && (bEmitTag || _Yaml.f_HasAnchor()))
+			o_String += ' ';
 	}
 
 	template <typename tf_CGenerationState>

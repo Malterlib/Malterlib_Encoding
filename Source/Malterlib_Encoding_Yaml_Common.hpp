@@ -111,9 +111,62 @@ namespace NMib::NEncoding::NYaml
 		return _Char == ' ' || _Char == '\t' || _Char == '\r' || _Char == '\n';
 	}
 
+	struct CYamlCharacterSet
+	{
+		bool m_rContains[256] = {};
+	};
+
+	consteval CYamlCharacterSet fg_MakeYamlCharacterSet(ch8 const *_pCharacters, umint _nCharacters)
+	{
+		CYamlCharacterSet Set;
+		for (umint iCharacter = 0; iCharacter < _nCharacters; ++iCharacter)
+			Set.m_rContains[uch8(_pCharacters[iCharacter])] = true;
+
+		return Set;
+	}
+
+	// Each scan must stop at the null terminator, even when no indicator follows the text.
+	inline constexpr CYamlCharacterSet gc_YamlFlowPlainStops = fg_MakeYamlCharacterSet("\0\r\n#:,[]{}", 10);
+	inline constexpr CYamlCharacterSet gc_YamlBlockPlainStops = fg_MakeYamlCharacterSet("\0\r\n#:", 5);
+	inline constexpr CYamlCharacterSet gc_YamlBlockValueStops = fg_MakeYamlCharacterSet("\0\r\n#:'\"", 7);
+
 	inline bool fg_IsYamlSeparation(uch8 _Char)
 	{
-		return _Char == 0 || _Char == ' ' || _Char == '\t' || _Char == '\r' || _Char == '\n' || _Char == '#';
+		return _Char == 0 || _Char == ' ' || _Char == '\t' || _Char == '\r' || _Char == '\n';
+	}
+
+	inline bool fg_IsYamlDocumentMarker(uch8 const *_pParse, uch8 _MarkerChar)
+	{
+		return _pParse[0] == _MarkerChar && _pParse[1] == _MarkerChar && _pParse[2] == _MarkerChar && fg_IsYamlSeparation(_pParse[3]);
+	}
+
+	// Advance from a line break to the start of the next nonempty line or the final unterminated line.
+	// Return the number of intervening blank lines. o_nIndent counts only leading spaces.
+	inline_always umint fg_SkipYamlLineBreakAndEmptyLines(uch8 const * &o_pParse, umint &o_nIndent)
+	{
+		umint nEmptyLines = 0;
+		while (true)
+		{
+			if (*o_pParse == '\r' && o_pParse[1] == '\n')
+				o_pParse += 2;
+			else
+				++o_pParse;
+
+			auto pLine = o_pParse;
+			while (*pLine == ' ')
+				++pLine;
+
+			o_nIndent = umint(pLine - o_pParse);
+
+			while (*pLine == ' ' || *pLine == '\t')
+				++pLine;
+
+			if (*pLine != '\r' && *pLine != '\n')
+				return nEmptyLines;
+
+			++nEmptyLines;
+			o_pParse = pLine;
+		}
 	}
 
 	inline bool fg_IsYamlTrimChar(uch8 _Char)
@@ -121,7 +174,7 @@ namespace NMib::NEncoding::NYaml
 		return _Char == ' ' || _Char == '\b' || _Char == '\t' || _Char == '\n' || _Char == '\r';
 	}
 
-	inline void fg_TrimYamlStringRange(uch8 const * &o_pStart, uch8 const * &o_pEnd)
+	inline_always void fg_TrimYamlStringRange(uch8 const * &o_pStart, uch8 const * &o_pEnd)
 	{
 		while (o_pStart < o_pEnd && fg_IsYamlTrimChar(*o_pStart))
 			++o_pStart;
@@ -137,7 +190,7 @@ namespace NMib::NEncoding::NYaml
 		return NStr::CStr(reinterpret_cast<ch8 const *>(_pStart), _pEnd - _pStart);
 	}
 
-	inline NStr::CStrPtr fg_MakeYamlTrimmedStringPtr(uch8 const *_pStart, uch8 const *_pEnd)
+	inline_always NStr::CStrPtr fg_MakeYamlTrimmedStringPtr(uch8 const *_pStart, uch8 const *_pEnd)
 	{
 		fg_TrimYamlStringRange(_pStart, _pEnd);
 
@@ -149,6 +202,9 @@ namespace NMib::NEncoding::NYaml
 	template <typename tf_CParseContext, typename tf_CComments>
 	void fg_ParseYamlWhiteSpaceAndComments(uch8 const * &o_pParse, tf_CParseContext &_Context, tf_CComments &o_Comments)
 	{
+		if (*o_pParse != ' ' && *o_pParse != '\t' && *o_pParse != '\r' && *o_pParse != '\n' && *o_pParse != '#')
+			return;
+
 		auto pParse = o_pParse;
 		auto UpdateParse = g_OnScopeExit / [&]
 			{

@@ -49,7 +49,7 @@ namespace NMib::NEncoding
 		NYaml::fg_EnsureYamlTagHandles(Context);
 		NYaml::fg_ParseYamlDirectives(pParse, Context, LeadingComment);
 
-		if (pParse[0] == '-' && pParse[1] == '-' && pParse[2] == '-' && NYaml::fg_IsYamlSeparation(pParse[3]))
+		if (NYaml::fg_IsYamlDocumentMarker(pParse, '-'))
 		{
 			pParse += 3;
 			NYaml::fg_ParseYamlWhiteSpaceAndComments(pParse, Context, LeadingComment);
@@ -66,10 +66,10 @@ namespace NMib::NEncoding
 		if constexpr (CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 		{
 			if (!LeadingComment.f_IsEmpty())
-				Output.f_Yaml().f_SetLeadingComment(fg_Move(LeadingComment));
+				Output.f_Yaml().f_SetLeadingComment(LeadingComment + Output.f_Yaml().f_LeadingComment());
 
 			if (!RootLineComment.f_IsEmpty())
-				Output.f_Yaml().f_SetLineComment(fg_Move(RootLineComment));
+				Output.f_Yaml().f_SetLineComment(Output.f_Yaml().f_LineComment() + RootLineComment);
 
 			if (!TrailingComment.f_IsEmpty())
 				Output.f_Yaml().f_SetTrailingComment(fg_Move(TrailingComment));
@@ -77,14 +77,14 @@ namespace NMib::NEncoding
 			Output.f_Yaml().f_SetDocumentTagHandles(fg_Move(Context.m_DocumentTagHandles));
 		}
 
-		if (pParse[0] == '-' && pParse[1] == '-' && pParse[2] == '-' && NYaml::fg_IsYamlSeparation(pParse[3]))
+		if (NYaml::fg_IsYamlDocumentMarker(pParse, '-'))
 			NYaml::fg_ThrowYamlParseError(Context, "multi-document streams not supported", pParse);
 
-		if (pParse[0] == '.' && pParse[1] == '.' && pParse[2] == '.' && NYaml::fg_IsYamlSeparation(pParse[3]))
+		if (NYaml::fg_IsYamlDocumentMarker(pParse, '.'))
 		{
 			pParse += 3;
 			NYaml::fg_ParseYamlWhiteSpaceAndComments(pParse, Context);
-			if (pParse[0] == '-' && pParse[1] == '-' && pParse[2] == '-' && NYaml::fg_IsYamlSeparation(pParse[3]))
+			if (NYaml::fg_IsYamlDocumentMarker(pParse, '-'))
 				NYaml::fg_ThrowYamlParseError(Context, "multi-document streams not supported", pParse);
 		}
 

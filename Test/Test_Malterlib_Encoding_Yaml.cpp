@@ -186,6 +186,764 @@ namespace
 				DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- {a: 1}\n--- {b: 2}"), fs_MakeParseException("multi-document streams not supported", 2, 1, 11));
 			};
 
+			DMibTestCategory("DocumentEndMarker")
+			{
+				DMibTestCategory("EmptyDocument")
+				{
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("--- # settings\n...\n").f_IsNull());
+
+					auto WithComment = CJsonWithMeta::fs_FromStringYaml("--- # settings\n...\n");
+					DMibExpectTrue(WithComment.f_IsNull());
+					DMibExpect(WithComment.f_Yaml().f_LeadingComment(), ==, " # settings\n");
+					DMibExpect(WithComment.f_ToStringYaml().f_Find("# settings"), >=, 0);
+
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("---\n...\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("...\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("...").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("--- # c\n...\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("--- # c\n... # end\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("%YAML 1.2\n---\n...\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYamlBlock("---\n...\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYamlFlow("---\n...\n").f_IsNull());
+				};
+
+				DMibTestCategory("AfterContent")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n...\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": 1}"));
+
+					auto CommentBeforeEnd = CJsonWithMeta::fs_FromStringYaml("a: 1\n# c\n...\n");
+					DMibExpect(CommentBeforeEnd["a"].f_Integer(), ==, 1);
+					DMibExpect(CommentBeforeEnd["a"].f_Yaml().f_TrailingComment(), ==, "# c\n");
+
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a:\n  b: 1\n...\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": {\"b\": 1}}"));
+
+					auto EmptyValue = CJsonWithoutMeta::fs_FromStringYaml("key:\n...\n");
+					auto pEmptyValueKey = EmptyValue.f_GetMember("key");
+					DMibAssertTrue(pEmptyValueKey != nullptr);
+					if (pEmptyValueKey)
+						DMibExpectTrue(pEmptyValueKey->f_IsNull());
+
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- 1\n...\n"), ==, CJsonWithoutMeta::fs_FromString("[1]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- hello\n...\n").f_String(), ==, "hello");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("---\nhello\n...\n").f_String(), ==, "hello");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- {a: 1}\n...\n")["a"].f_Integer(), ==, 1);
+				};
+
+				DMibTestCategory("CommentBeforeEndOfSequence")
+				{
+					auto Scalar = CJsonWithMeta::fs_FromStringYaml("- 1\n# c\n...\n");
+					DMibExpect(Scalar[0].f_Yaml().f_TrailingComment(), ==, "# c\n");
+					DMibExpect(Scalar.f_ToStringYaml(), ==, CJsonWithMeta::fs_FromStringYaml("- 1\n# c\n").f_ToStringYaml());
+
+					auto Mapping = CJsonWithMeta::fs_FromStringYaml("- a: 1\n# c\n...\n");
+					DMibExpect(Mapping[0]["a"].f_Integer(), ==, 1);
+					DMibExpect(Mapping.f_ToStringYaml().f_Find("# c"), >=, 0);
+					DMibExpect(Mapping.f_ToStringYaml(), ==, CJsonWithMeta::fs_FromStringYaml("- a: 1\n# c\n").f_ToStringYaml());
+				};
+
+				DMibTestCategory("PropertiesBeforeMarker")
+				{
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("--- &a\n...\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("---\n&a\n...\n").f_IsNull());
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("--- &a\n# c\n\n...\n").f_IsNull());
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml("--- &a\n...\n").f_Yaml().f_Anchor(), ==, "a");
+
+					auto Str = CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n...\n");
+					DMibAssertTrue(Str.f_IsString());
+					DMibExpect(Str.f_String(), ==, "");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("!!str\n...\n"), ==, Str);
+
+					auto fCheckLikeMappingValue = [&]<typename tf_CJson>(NStr::CStr const &_Case, tf_CJson const &_Value, NStr::CStr const &_Tag)
+						{
+							DMibTestPath(_Case);
+							auto Mapping = tf_CJson::fs_FromStringYaml(NStr::CStr::CFormat("a: {}\n...\n") << _Tag);
+							auto pMappingValue = Mapping.f_GetMember("a");
+							DMibAssertTrue(pMappingValue != nullptr);
+							if (pMappingValue)
+								DMibExpect(_Value, ==, *pMappingValue);
+						}
+					;
+
+					fCheckLikeMappingValue("Str", Str, "!!str");
+					fCheckLikeMappingValue("LocalTag", CJsonWithoutMeta::fs_FromStringYaml("--- !local\n...\n"), "!local");
+					fCheckLikeMappingValue("LocalTagEJson", CEJsonWithoutMeta::fs_FromStringYaml("--- !local\n...\n"), "!local");
+
+					DMibTestCategory("FlowOnly")
+					{
+						auto FlowStr = CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!str\n...\n");
+						DMibAssertTrue(FlowStr.f_IsString());
+						DMibExpect(FlowStr.f_String(), ==, "");
+						DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYamlFlow("--- &a\n...\n").f_IsNull());
+						DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYamlFlow("--- &a\n").f_IsNull());
+						DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("!!str\n"), ==, FlowStr);
+						DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!str # c\n"), ==, FlowStr);
+						DMibExpectException(CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!str\nb: 1\n"), fs_MakeParseException("Cannot parse this YAML node in flow-only mode", 1, 10, 9));
+					};
+
+					DMibTestCategory("LineComment")
+					{
+						auto fCheckLineComment = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml)
+							{
+								DMibTestPath(_Case);
+								auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+								DMibExpect(Value.f_Yaml().f_Anchor(), ==, "a");
+								DMibExpect(Value.f_Yaml().f_LineComment(), ==, " # c");
+
+								auto Generated = Value.f_ToStringYaml();
+								DMibExpect(Generated.f_Find("# c"), >=, 0);
+								DMibExpect(Generated.f_Find(" \n"), <, 0);
+
+								auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+								DMibExpect(Reparsed, ==, Value);
+								DMibExpect(Reparsed.f_Yaml().f_LineComment(), ==, " # c");
+								DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+							}
+						;
+
+						fCheckLineComment("Empty", "--- &a # c\n...\n");
+						fCheckLineComment("Mapping", "--- &a # c\nb: 1\n");
+					};
+				};
+
+				DMibTestCategory("StartMarkerBeforeContent")
+				{
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("---\n--- b\n"), fs_MakeParseException("multi-document streams not supported", 2, 1, 4));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- &a\n--- b\n"), fs_MakeParseException("multi-document streams not supported", 2, 1, 7));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("---\n---\nb\n"), fs_MakeParseException("multi-document streams not supported", 2, 1, 4));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- # c\n---\nkey: v\n"), fs_MakeParseException("multi-document streams not supported", 2, 1, 8));
+				};
+
+				DMibTestCategory("HashAfterDotsIsContent")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("...#x\n").f_String(), ==, "...#x");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("---#x\n").f_String(), ==, "---#x");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n...#k: 2\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": 1, \"...#k\": 2}"));
+				};
+
+				DMibTestCategory("IndentedIsContent")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("---\n  ...\n").f_String(), ==, "...");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a:\n  ...\n")["a"].f_String(), ==, "...");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: ...\n")["a"].f_String(), ==, "...");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- ...\n")[0].f_String(), ==, "...");
+				};
+
+				DMibTestCategory("SecondDocument")
+				{
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("---\n...\n--- 1\n"), fs_MakeParseException("multi-document streams not supported", 3, 1, 8));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n...\n---\nb: 2\n"), fs_MakeParseException("multi-document streams not supported", 3, 1, 9));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n...\nb: 2\n"), fs_MakeParseException("Unexpected character after YAML document", 3, 1, 9));
+				};
+			};
+
+			DMibTestCategory("PropertiesOnOwnLine")
+			{
+				DMibTestCategory("TagAppliesToScalarText")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\nfoo\n").f_String(), ==, "foo");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n42\n").f_String(), ==, "42");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!int\n42\n").f_Integer(), ==, 42);
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("!!str\n'q'\n").f_String(), ==, "q");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\nfoo\nbar\n").f_String(), ==, "foo bar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n|\n  t\n").f_String(), ==, "t\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  foo\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  42\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"42\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  foo\n  bar\nb: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo bar\", \"b\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  |\n    t\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"t\\n\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- !!int\n  7\n"), ==, CJsonWithoutMeta::fs_FromString("[7]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\"}"));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n- a\n"), DMibErrorInstance("YAML scalar tag requires a scalar value"));
+				};
+
+				DMibTestCategory("PropertyAndContentLineComments")
+				{
+					auto fCheckRoundTrip = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml)
+						{
+							DMibTestPath(_Case);
+							auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+
+							auto Generated = Value.f_ToStringYaml();
+							DMibExpect(Generated.f_Find("# c"), >=, 0);
+							DMibExpect(Generated.f_Find("# d"), >=, 0);
+
+							auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+							DMibExpect(Reparsed, ==, Value);
+							DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+						}
+					;
+
+					fCheckRoundTrip("AnchorPlain", "--- &a # c\nfoo # d\n");
+					fCheckRoundTrip("TagPlain", "--- !!str # c\nfoo # d\n");
+					fCheckRoundTrip("AnchorFlow", "--- &a # c\n{b: 1} # d\n");
+					fCheckRoundTrip("TagLiteral", "--- !!str # c\n| # d\n  t\n");
+					fCheckRoundTrip("MappingValueAnchor", "a: &x # c\n  foo # d\n");
+					fCheckRoundTrip("MappingValueTag", "a: !!str # c\n  foo # d\n");
+
+					auto Plain = CJsonWithMeta::fs_FromStringYaml("--- &a # c\nfoo # d\n");
+					DMibExpect(Plain.f_String(), ==, "foo");
+					DMibExpect(Plain.f_Yaml().f_LineComment(), ==, " # c # d");
+
+					auto MappingValue = CJsonWithMeta::fs_FromStringYaml("a: !!str # c\n  foo # d\n");
+					DMibExpect(MappingValue["a"].f_String(), ==, "foo");
+					DMibExpect(MappingValue["a"].f_Yaml().f_LineComment(), ==, " # c # d");
+				};
+
+				DMibTestCategory("RootUserTypeLineComment")
+				{
+					auto Value = CEJsonWithMeta::fs_FromStringYaml("--- !local # c\nb: 1\n");
+					DMibExpect(Value.f_Yaml().f_LineComment(), ==, " # c");
+
+					auto Generated = Value.f_ToStringYaml();
+					DMibExpect(Generated.f_Find("# c"), >=, 0);
+
+					auto Reparsed = CEJsonWithMeta::fs_FromStringYaml(Generated);
+					DMibExpect(Reparsed, ==, Value);
+					DMibExpect(Reparsed.f_Yaml().f_LineComment(), ==, " # c");
+					DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+				};
+
+				DMibTestCategory("LeadingCommentBeforeScalar")
+				{
+					auto fCheckRoundTrip = [&](NStr::CStr const &_Case, CJsonWithMeta const &_Value)
+						{
+							DMibTestPath(_Case);
+							auto Generated = _Value.f_ToStringYaml();
+							DMibExpect(Generated.f_Find("# lead"), >=, 0);
+
+							auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+							DMibExpect(Reparsed, ==, _Value);
+							DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+						}
+					;
+
+					auto Root = CJsonWithMeta::fs_FromStringYaml("--- !!str\n# lead\nfoo\n");
+					DMibExpect(Root.f_String(), ==, "foo");
+					DMibExpect(Root.f_Yaml().f_LeadingComment(), ==, "# lead\n");
+					fCheckRoundTrip("Root", Root);
+
+					auto Mapping = CJsonWithMeta::fs_FromStringYaml("a: !!str\n  # lead\n  foo\n");
+					auto AnchorOnly = CJsonWithMeta::fs_FromStringYaml("a: &x\n  # lead\n  foo\n");
+					DMibExpect(Mapping["a"].f_String(), ==, "foo");
+					DMibExpect(Mapping["a"].f_Yaml().f_LeadingComment(), ==, AnchorOnly["a"].f_Yaml().f_LeadingComment());
+					DMibExpect(Mapping["a"].f_Yaml().f_LeadingComment().f_Find("# lead"), >=, 0);
+					fCheckRoundTrip("MappingValue", Mapping);
+				};
+
+				DMibTestCategory("FlowIndicatorsOutsideFlowCollections")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\nfoo, bar\n").f_String(), ==, "foo, bar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\na [b]\n").f_String(), ==, "a [b]");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("foo, bar\n").f_String(), ==, "foo, bar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- foo, bar\n").f_String(), ==, "foo, bar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- a {b}\nc]\n").f_String(), ==, "a {b} c]");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("[a, b]\n"), ==, CJsonWithoutMeta::fs_FromString("[\"a\", \"b\"]"));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("[a [b]]\n"), fs_MakeParseException("YAML flow plain scalar cannot contain a flow indicator", 1, 4, 3));
+				};
+
+				DMibTestCategory("CommentInScalarLine")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\nfoo # note: x\n").f_String(), ==, "foo");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  foo # note: x\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a:\n  foo # note: x\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("it's: x\n"), ==, CJsonWithoutMeta::fs_FromString("{\"it's\": \"x\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a:\n  it's: x\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": {\"it's\": \"x\"}}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("'it''s: x': y\n"), ==, CJsonWithoutMeta::fs_FromString("{\"it's: x\": \"y\"}"));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: 1\nfoo # note: x\n"), fs_MakeParseException("Unexpected character after YAML document", 2, 1, 5));
+				};
+
+				DMibTestCategory("FlowOnlyContentAfterLineBreak")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!str\nfoo\n").f_String(), ==, "foo");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!str\n\"foo\"\n").f_String(), ==, "foo");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!map\n{a: 1}\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("[!!str\n foo]"), ==, CJsonWithoutMeta::fs_FromString("[\"foo\"]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("[!!str\n foo]"), ==, CJsonWithoutMeta::fs_FromString("[\"foo\"]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("--- &a\nfoo\n").f_String(), ==, "foo");
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!str\n- a\n"), fs_MakeParseException("Cannot parse this YAML node in flow-only mode", 1, 10, 9));
+				};
+
+				DMibTestCategory("AliasAfterProperties")
+				{
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: &x foo\nb: !!str\n  *x\n"), fs_MakeParseException("YAML alias node must not specify properties", 3, 3, 21));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: &x foo\nb: !!int\n  *x\n"), fs_MakeParseException("YAML alias node must not specify properties", 3, 3, 21));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: &x foo\nb: &y\n  *x\n"), fs_MakeParseException("YAML alias node must not specify properties", 3, 3, 18));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n*x\n"), fs_MakeParseException("YAML alias node must not specify properties", 2, 1, 10));
+
+					auto Untagged = CJsonWithoutMeta::fs_FromStringYaml("a: &x foo\nb:\n  *x\n");
+					DMibExpect(Untagged, ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo\", \"b\": \"foo\"}"));
+				};
+
+				DMibTestCategory("AliasKeyAfterProperties")
+				{
+					auto Expected = CJsonWithoutMeta::fs_FromString("{\"a\": \"key\", \"b\": {\"key\": 1}}");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: &k key\nb: &m\n  *k : 1\n"), ==, Expected);
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: &k key\nb: !!map\n  *k : 1\n"), ==, Expected);
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml("a: &k key\nb: &m\n  *k : 1\n")["b"].f_Yaml().f_Anchor(), ==, "m");
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("[&k key, {&m\n *k : 1}]"), fs_MakeParseException("YAML alias node must not specify properties", 1, 11, 10));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- !t\n*y : v\n"), fs_MakeParseException("Unknown YAML alias", 2, 3, 9));
+				};
+
+				DMibTestCategory("LeadingCommentsJoined")
+				{
+					auto Root = CJsonWithMeta::fs_FromStringYaml("# settings\n--- !!str\n# lead\nfoo\n");
+					DMibExpect(Root.f_String(), ==, "foo");
+					DMibExpect(Root.f_Yaml().f_LeadingComment(), ==, "# settings\n# lead\n");
+
+					auto InFlow = CJsonWithMeta::fs_FromStringYaml("[!!str # c\n # lead\n foo]");
+					DMibAssertTrue(InFlow.f_IsArray());
+					if (InFlow.f_IsArray())
+					{
+						DMibExpect(InFlow[0].f_String(), ==, "foo");
+						DMibExpect(InFlow[0].f_Yaml().f_LeadingComment().f_Find("# lead"), >=, 0);
+					}
+				};
+
+				DMibTestCategory("PlainScalarFirstCharacter")
+				{
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml(",x\n"), fs_MakeParseException("Unsupported YAML indicator at this position", 1, 1, 0));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("]\n"), fs_MakeParseException("Unsupported YAML indicator at this position", 1, 1, 0));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("}x\n"), fs_MakeParseException("Unsupported YAML indicator at this position", 1, 1, 0));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- , a\n"), fs_MakeParseException("Unsupported YAML indicator at this position", 1, 5, 4));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("[&a\n - x]"), fs_MakeParseException("Unsupported YAML indicator at this position", 2, 2, 5));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- -x\n").f_String(), ==, "-x");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- :x\n").f_String(), ==, ":x");
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("[a, , b]"), fs_MakeParseException("Empty entry in YAML flow sequence", 1, 5, 4));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("[,x]"), fs_MakeParseException("Empty entry in YAML flow sequence", 1, 2, 1));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("[a, b,]"), ==, CJsonWithoutMeta::fs_FromString("[\"a\", \"b\"]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- |\n  x\n").f_String(), ==, "x\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- >\n  a\n  b\n").f_String(), ==, "a b\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str |\n  42\n").f_String(), ==, "42\n");
+
+					auto Literal = CJsonWithMeta::fs_FromStringYaml("--- | # c\n  x\n");
+					DMibExpect(Literal.f_String(), ==, "x\n");
+					DMibExpect(Literal.f_Yaml().f_LineComment(), ==, " # c");
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml(Literal.f_ToStringYaml()), ==, Literal);
+				};
+
+				DMibTestCategory("ExplicitKeyLineComment")
+				{
+					auto Expected = CJsonWithoutMeta::fs_FromString("{\"a\": 1, \"foo\": \"v\"}");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n? foo # c\n: v\n"), ==, Expected);
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n? \"foo\" # c\n: v\n"), ==, Expected);
+
+					auto WithMeta = CJsonWithMeta::fs_FromStringYaml("? a # c\n: v\nb: 1\n");
+					auto iEntry = WithMeta.f_Object().f_OrderedIterator();
+					DMibAssertTrue(iEntry);
+					if (iEntry)
+						DMibExpect(iEntry->f_KeyYaml().f_LineComment(), ==, " # c");
+
+					auto Generated = WithMeta.f_ToStringYaml();
+					DMibExpect(Generated.f_Find("# c"), >=, 0);
+
+					auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+					DMibExpect(Reparsed, ==, WithMeta);
+					DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+
+					auto KeyComment = CJsonWithMeta::fs_FromStringYaml("a: # c\n  42\n");
+					auto KeyCommentGenerated = KeyComment.f_ToStringYaml();
+					DMibExpect(KeyCommentGenerated.f_Find("# c"), >=, 0);
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml(KeyCommentGenerated), ==, KeyComment);
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml(KeyCommentGenerated).f_ToStringYaml(), ==, KeyCommentGenerated);
+				};
+
+				DMibTestCategory("CompactMappingEntryKeys")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- it's: x\n"), ==, CJsonWithoutMeta::fs_FromString("[{\"it's\": \"x\"}]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- a#b: 1\n"), ==, CJsonWithoutMeta::fs_FromString("[{\"a#b\": 1}]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- a:b: 1\n"), ==, CJsonWithoutMeta::fs_FromString("[{\"a:b\": 1}]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- foo # note: x\n"), ==, CJsonWithoutMeta::fs_FromString("[\"foo\"]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("- 'it''s: x': y\n"), ==, CJsonWithoutMeta::fs_FromString("[{\"it's: x\": \"y\"}]"));
+				};
+
+				DMibTestCategory("CollectionAtPropertiesIndent")
+				{
+					auto Mapping = CJsonWithoutMeta::fs_FromString("{\"x\": {\"b\": 1}}");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  &a\n  b: 1\n"), ==, Mapping);
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  !!map\n  b: 1\n"), ==, Mapping);
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml("x:\n  &a\n  b: 1\n")["x"].f_Yaml().f_Anchor(), ==, "a");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("-\n  &a\n  b: 1\n"), ==, CJsonWithoutMeta::fs_FromString("[{\"b\": 1}]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  &a\n  - 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": [1]}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  !!str\n  foo\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": \"foo\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  &a\ny: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": null, \"y\": 1}"));
+				};
+
+				DMibTestCategory("RootBlockScalarColumnZero")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- |\nfoo\n").f_String(), ==, "foo\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- >\nline1\nline2\n").f_String(), ==, "line1 line2\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str |\n42\n").f_String(), ==, "42\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("%YAML 1.2\n--- |\n%!PS-Adobe-2.0\n...\n").f_String(), ==, "%!PS-Adobe-2.0\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("---\n|\nfoo\n").f_String(), ==, "foo\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- |1\n x\n").f_String(), ==, " x\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- |\nfoo\n...\n").f_String(), ==, "foo\n");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  |\n  text\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": \"text\\n\"}"));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- |\nfoo\n---\nbar\n"), fs_MakeParseException("multi-document streams not supported", 3, 1, 10));
+				};
+
+				DMibTestCategory("EmptyBlockScalar")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- |\n...\n").f_String(), ==, "");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- |\n").f_String(), ==, "");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: |\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: >\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: |\n\n\nb: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\", \"b\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: |-\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: >+\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: |\n  x\n\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"x\\n\"}"));
+				};
+
+				DMibTestCategory("IndicatorBeforeHash")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("?#x\n").f_String(), ==, "?#x");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("?#x: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"?#x\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("-#x\n").f_String(), ==, "-#x");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("-#x: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"-#x\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a:#b\n").f_String(), ==, "a:#b");
+				};
+
+				DMibTestCategory("BlockPlainScalarFirstCharacter")
+				{
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: ]x\n"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 1, 4, 3));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: ,x\n"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 1, 4, 3));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("- %x\n"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 1, 3, 2));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: @x\n"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 1, 4, 3));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: -x\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"-x\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: x]\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"x]\"}"));
+				};
+
+				DMibTestCategory("FlowKeyPropertyComments")
+				{
+					auto fCheck = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml, NStr::CStr const &_Comment)
+						{
+							DMibTestPath(_Case);
+							auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+							DMibExpect(Value, ==, CJsonWithMeta::fs_FromString("{\"k\": \"v\"}"));
+
+							auto iEntry = Value.f_Object().f_OrderedIterator();
+							DMibAssertTrue(iEntry);
+							if (iEntry)
+							{
+								DMibExpect(iEntry->f_KeyYaml().f_Anchor(), ==, "a");
+								DMibExpect(iEntry->f_KeyYaml().f_LeadingComment().f_Find(_Comment), >=, 0);
+							}
+
+							auto Generated = Value.f_ToStringYaml();
+							DMibExpect(Generated.f_Find(_Comment), >=, 0);
+							DMibExpect(CJsonWithMeta::fs_FromStringYaml(Generated).f_ToStringYaml(), ==, Generated);
+						}
+					;
+
+					fCheck("SameLine", "{&a # c\n k: v}", "# c");
+					fCheck("OwnLine", "{&a\n # note\n k: v}", "# note");
+				};
+
+				DMibTestCategory("ExplicitKeyAndColonComments")
+				{
+					auto Value = CJsonWithMeta::fs_FromStringYaml("? a # c\n: # d\n  v\n");
+					DMibExpect(Value, ==, CJsonWithMeta::fs_FromString("{\"a\": \"v\"}"));
+
+					auto iEntry = Value.f_Object().f_OrderedIterator();
+					DMibAssertTrue(iEntry);
+					if (iEntry)
+						DMibExpect(iEntry->f_KeyYaml().f_LineComment(), ==, " # c # d");
+
+					auto Generated = Value.f_ToStringYaml();
+					DMibExpect(Generated.f_Find("# c # d"), >=, 0);
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml(Generated).f_ToStringYaml(), ==, Generated);
+				};
+
+				DMibTestCategory("MultiLinePlainAtNodeIndent")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  !!str\n  foo\n  bar\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": \"foo bar\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  foo\n  bar\ny: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": \"foo bar\", \"y\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("-\n  foo\n  bar\n"), ==, CJsonWithoutMeta::fs_FromString("[\"foo bar\"]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- &a\nfoo\nbar\n").f_String(), ==, "foo bar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- &a\nfoo\n...\n").f_String(), ==, "foo");
+				};
+
+				DMibTestCategory("KeyCommentBeforeEmptyValue")
+				{
+					auto Value = CJsonWithMeta::fs_FromStringYaml("a: # c\nb: 1\n");
+					DMibExpect(Value.f_ToStringYaml(), ==, "a: # c\nb: 1\n");
+
+					auto WithAlias = CJsonWithMeta::fs_FromStringYaml("a: # c\nb: &x 1\nc: *x\n");
+					auto Generated = WithAlias.f_ToStringYaml();
+					DMibExpect(Generated.f_Find("*x"), >=, 0);
+
+					auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+					DMibExpect(Reparsed, ==, WithAlias);
+					DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+				};
+
+				DMibTestCategory("PlainContinuationStops")
+				{
+					auto CommentLine = CJsonWithMeta::fs_FromStringYaml("x:\n  foo\n  # c\ny: 1\n");
+					DMibExpect(CommentLine, ==, CJsonWithMeta::fs_FromString("{\"x\": \"foo\", \"y\": 1}"));
+					DMibExpect(CommentLine["x"].f_Yaml().f_LineComment(), ==, "");
+					DMibExpect(CommentLine.f_ToStringYaml().f_Find("foo  # c"), <, 0);
+					DMibExpect(CommentLine.f_ToStringYaml().f_Find("# c"), >=, 0);
+
+					auto Deeper = CJsonWithMeta::fs_FromStringYaml("x: foo\n  # c\ny: 1\n");
+					DMibExpect(Deeper, ==, CJsonWithMeta::fs_FromString("{\"x\": \"foo\", \"y\": 1}"));
+					DMibExpect(Deeper["x"].f_Yaml().f_LineComment(), ==, "");
+
+					auto Root = CJsonWithMeta::fs_FromStringYaml("--- &a\nfoo\n# c\n");
+					DMibExpect(Root.f_String(), ==, "foo");
+					DMibExpect(Root.f_Yaml().f_LineComment(), ==, "");
+					DMibExpect(Root.f_Yaml().f_TrailingComment().f_Find("# c"), >=, 0);
+
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  foo\n  bar # c\ny: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": \"foo bar\", \"y\": 1}"));
+
+					DMibExpectException
+						(
+							CJsonWithoutMeta::fs_FromStringYaml("x:\n  foo\n  bar: 1\n")
+							, fs_MakeParseException("Quote the YAML scalar to include a mapping separator", 3, 6, 14)
+						)
+					;
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- &a\nfoo\nb: 1\n"), fs_MakeParseException("Quote the YAML scalar to include a mapping separator", 3, 2, 12));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: foo\n  b: 1\n"), fs_MakeParseException("Quote the YAML scalar to include a mapping separator", 2, 4, 10));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: foo\n  b:c\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo b:c\"}"));
+				};
+
+				DMibTestCategory("PlainScalarEmptyLines")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("foo\n\nbar\n").f_String(), ==, "foo\nbar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("foo\n\n\nbar\n").f_String(), ==, "foo\n\nbar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- foo\n\nbar\n").f_String(), ==, "foo\nbar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- &a\nfoo\n\nbar\n").f_String(), ==, "foo\nbar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  foo\n\n  bar\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": \"foo\\nbar\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: foo\n\n  bar\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo\\nbar\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: foo\n  \n  bar\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo\\nbar\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("[foo\n\n bar]"), ==, CJsonWithoutMeta::fs_FromString("[\"foo\\nbar\"]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("foo   \nbar\n").f_String(), ==, "foo bar");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: foo\n\nb: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"foo\", \"b\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("foo\n\n").f_String(), ==, "foo");
+				};
+
+				DMibTestCategory("RootPlainScalarCommentLine")
+				{
+					auto fCheck = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml)
+						{
+							DMibTestPath(_Case);
+							auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+							DMibExpect(Value.f_String(), ==, "foo");
+							DMibExpect(Value.f_Yaml().f_LineComment(), ==, "");
+
+							auto Generated = Value.f_ToStringYaml();
+							DMibExpect(Generated.f_Find("# c"), >=, 0);
+							DMibExpect(Generated.f_Find("foo  # c"), <, 0);
+						}
+					;
+
+					fCheck("Plain", "foo\n  # c\n");
+					fCheck("AfterMarker", "--- foo\n  # c\n");
+					fCheck("ColumnZero", "foo\n# c\n");
+				};
+
+				DMibTestCategory("FlowCollectionLines")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("[\n\"-c\", \"core.editor: vim\"\n]"), ==, CJsonWithoutMeta::fs_FromString("[\"-c\", \"core.editor: vim\"]"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("{\"args\": [\n\"a\", \"b: c\"\n]}"), ==, CJsonWithoutMeta::fs_FromString("{\"args\": [\"a\", \"b: c\"]}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("[\n\"a\", \"b: c\"\n]"), ==, CJsonWithoutMeta::fs_FromString("[\"a\", \"b: c\"]"));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("[\n? a\n]"), fs_MakeParseException("Unsupported YAML indicator at this position", 2, 1, 2));
+				};
+
+				DMibTestCategory("BlockScalarIndentationIndicator")
+				{
+					auto fCheckRoundTrip = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml, CJsonWithMeta const &_Expected)
+						{
+							DMibTestPath(_Case);
+							auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+							DMibExpect(Value, ==, _Expected);
+
+							auto Generated = Value.f_ToStringYaml();
+							auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+							DMibExpect(Reparsed, ==, _Expected);
+							DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+						}
+					;
+
+					fCheckRoundTrip("Root", "--- |1\n x\n", CJsonWithMeta::fs_FromString("\" x\\n\""));
+					fCheckRoundTrip("SequenceEntry", "- |1\n  x\n", CJsonWithMeta::fs_FromString("[\" x\\n\"]"));
+					fCheckRoundTrip("SequenceEntryOwnLine", "-\n  |1\n   x\n", CJsonWithMeta::fs_FromString("[\"  x\\n\"]"));
+					fCheckRoundTrip("MappingValue", "a: |2\n    x\n", CJsonWithMeta::fs_FromString("{\"a\": \"  x\\n\"}"));
+					fCheckRoundTrip("MappingValueOwnLine", "a:\n  |2\n    x\n", CJsonWithMeta::fs_FromString("{\"a\": \"  x\\n\"}"));
+					fCheckRoundTrip("AfterKeyComment", "a: # c\n  |2\n     x\n", CJsonWithMeta::fs_FromString("{\"a\": \"   x\\n\"}"));
+					fCheckRoundTrip("OwnLineLessIndentedContent", "a:\n    |\n  text\n", CJsonWithMeta::fs_FromString("{\"a\": \"text\\n\"}"));
+				};
+
+				DMibTestCategory("FoldedKeepEmptyLines")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: >+\n\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\\n\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: >+\n\nb: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\\n\", \"b\": 1}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: >+"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: >\n\n  foo\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"\\nfoo\\n\"}"));
+				};
+
+				DMibTestCategory("SameLineMappingValueText")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("message: Can't connect: timeout\n"), ==, CJsonWithoutMeta::fs_FromString("{\"message\": \"Can't connect: timeout\"}"));
+					DMibExpect
+						(
+							CJsonWithoutMeta::fs_FromStringYaml("- message: Can't connect: timeout\n")
+							, ==
+							, CJsonWithoutMeta::fs_FromString("[{\"message\": \"Can't connect: timeout\"}]")
+						)
+					;
+				};
+
+				DMibTestCategory("SequenceEntryProperties")
+				{
+					auto fCheckRoundTrip = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml)
+						{
+							DMibTestPath(_Case);
+							auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+							auto Generated = Value.f_ToStringYaml();
+							DMibExpect(Generated, ==, _Yaml);
+							DMibExpect(CJsonWithMeta::fs_FromStringYaml(Generated).f_ToStringYaml(), ==, Generated);
+						}
+					;
+
+					fCheckRoundTrip("Anchor", "- &a\n  b: 1\n");
+					fCheckRoundTrip("AnchorComment", "- &a # c\n  b: 1\n");
+				};
+
+				DMibTestCategory("FlowOnlyRootChecks")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("foo # note: x\n").f_String(), ==, "foo");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("'a: b'\n").f_String(), ==, "a: b");
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYamlFlow("--- |\n  x\n"), fs_MakeParseException("Block-style YAML is not allowed in this context", 1, 5, 4));
+				};
+
+				DMibTestCategory("MarkersAfterPropertiesAndMappings")
+				{
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n--- b: 2\n"), fs_MakeParseException("multi-document streams not supported", 2, 1, 5));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n&b\n...\n").f_String(), ==, "");
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n&b\n---\nx\n"), fs_MakeParseException("multi-document streams not supported", 3, 1, 13));
+				};
+
+				DMibTestCategory("LessIndentedContinuation")
+				{
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n  foo\n bar\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": \"foo bar\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("x:\n    &a\n  b: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"x\": {\"b\": 1}}"));
+				};
+
+				DMibTestCategory("SequenceEntryCollectionWithoutProperties")
+				{
+					auto FromJson = CJsonWithMeta::fs_FromString("[{\"a\": 1}, [1]]");
+					DMibExpect(FromJson.f_ToStringYaml().f_Find(" \n"), <, 0);
+
+					auto FromYaml = CJsonWithMeta::fs_FromStringYaml("-\n  a: 1\n");
+					auto Generated = FromYaml.f_ToStringYaml();
+					DMibExpect(Generated.f_Find(" \n"), <, 0);
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml(Generated).f_ToStringYaml(), ==, Generated);
+				};
+
+				DMibTestCategory("PropertiesSplitAcrossLines")
+				{
+					auto Str = CJsonWithMeta::fs_FromStringYaml("a: !!str\n  &b 42\n");
+					DMibExpect(Str, ==, CJsonWithMeta::fs_FromString("{\"a\": \"42\"}"));
+					DMibExpect(Str["a"].f_Yaml().f_Anchor(), ==, "b");
+					DMibExpect(Str["a"].f_Yaml().f_TagResolved(), ==, "tag:yaml.org,2002:str");
+
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("--- !!int\n&b 42\n").f_Integer(), ==, 42);
+					DMibExpect(CJsonWithMeta::fs_FromStringYaml("--- !!int\n&b 42\n").f_Yaml().f_Anchor(), ==, "b");
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!int\n  &b 42\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": 42}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  &b\n  42\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"42\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  &b 42\nc: *b\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": \"42\", \"c\": \"42\"}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("a: !!map\n  &b c: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"a\": {\"c\": 1}}"));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("[!!str\n &b 42]"), ==, CJsonWithoutMeta::fs_FromString("[\"42\"]"));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: !!str\n  !!int 42\n"), fs_MakeParseException("A YAML node can have only one tag", 2, 3, 11));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("--- !!str\n!!int 42\n"), fs_MakeParseException("A YAML node can have only one tag", 2, 1, 10));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: &x\n  &y 1\n"), fs_MakeParseException("A YAML node can have only one anchor", 2, 3, 8));
+				};
+
+				DMibTestCategory("SequenceItemAndContentComments")
+				{
+					auto Value = CJsonWithMeta::fs_FromStringYaml("- x\n# item\n- !!str\n  # between\n  foo\n");
+					DMibExpect(Value, ==, CJsonWithMeta::fs_FromString("[\"x\", \"foo\"]"));
+
+					auto const &LeadingComment = Value[1].f_Yaml().f_LeadingComment();
+					DMibExpect(LeadingComment.f_Find("# item"), >=, 0);
+					DMibExpect(LeadingComment.f_Find("# between"), >, LeadingComment.f_Find("# item"));
+
+					auto Generated = Value.f_ToStringYaml();
+					DMibExpect(Generated.f_Find("# item"), >=, 0);
+					DMibExpect(Generated.f_Find("# between"), >=, 0);
+				};
+
+				DMibTestCategory("PlainKeyFirstCharacter")
+				{
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml(",x: 1\n"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 1, 1, 0));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("a: 1\n@b: 2\n"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 2, 1, 5));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("- %x: 1\n"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 1, 3, 2));
+					DMibExpectException(CJsonWithoutMeta::fs_FromStringYaml("{@x: 1}"), fs_MakeParseException("This indicator cannot start a YAML plain scalar", 1, 2, 1));
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYaml("-x: 1\n"), ==, CJsonWithoutMeta::fs_FromString("{\"-x\": 1}"));
+				};
+
+				DMibTestCategory("KeyCommentBeforeCollectionProperties")
+				{
+					auto fCheckRoundTrip = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml)
+						{
+							DMibTestPath(_Case);
+							auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+							auto Generated = Value.f_ToStringYaml();
+							DMibExpect(Generated.f_Find("# c &"), <, 0);
+							DMibExpect(Generated.f_Find("# c !"), <, 0);
+
+							auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+							DMibExpect(Reparsed, ==, Value);
+							DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+						}
+					;
+
+					fCheckRoundTrip("Anchor", "a: # c\n  &x\n  b: 1\nz: *x\n");
+					fCheckRoundTrip("Tag", "a: # c\n  !t\n  b: 1\n");
+					fCheckRoundTrip("AnchorSequence", "a: # c\n  &x\n  - 1\nz: *x\n");
+				};
+
+				DMibTestCategory("FlowOnlyTrailingWhiteSpace")
+				{
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYamlFlow("--- &a\n   ").f_IsNull());
+					DMibExpect(CJsonWithoutMeta::fs_FromStringYamlFlow("--- !!str\n  ").f_String(), ==, "");
+					DMibExpectTrue(CJsonWithoutMeta::fs_FromStringYaml("--- &a\n   ").f_IsNull());
+				};
+
+				DMibTestCategory("TagAndAnchorOnBlockCollection")
+				{
+					auto fCheckRoundTrip = [&](NStr::CStr const &_Case, NStr::CStr const &_Yaml)
+						{
+							DMibTestPath(_Case);
+							auto Value = CJsonWithMeta::fs_FromStringYaml(_Yaml);
+
+							auto Generated = Value.f_ToStringYaml();
+							DMibExpect(Generated.f_Find("!t &a"), >=, 0);
+							DMibExpect(Generated.f_Find(" \n"), <, 0);
+
+							auto Reparsed = CJsonWithMeta::fs_FromStringYaml(Generated);
+							DMibExpect(Reparsed, ==, Value);
+							DMibExpect(Reparsed.f_ToStringYaml(), ==, Generated);
+						}
+					;
+
+					fCheckRoundTrip("Root", "--- !t &a\nb: 1\n");
+					fCheckRoundTrip("MappingValue", "x: !t &a\n  b: 1\n");
+
+					auto Root = CJsonWithMeta::fs_FromStringYaml("--- !t &a\nb: 1\n");
+					DMibExpect(Root.f_Yaml().f_Anchor(), ==, "a");
+					DMibExpect(Root.f_Yaml().f_TagResolved(), ==, "!t");
+
+					auto MappingValue = CJsonWithMeta::fs_FromStringYaml("x: !t &a\n  b: 1\n");
+					auto pXValue = MappingValue.f_GetMember("x");
+					DMibAssertTrue(pXValue != nullptr);
+					if (pXValue)
+					{
+						DMibExpect(pXValue->f_Yaml().f_Anchor(), ==, "a");
+						DMibExpect(pXValue->f_Yaml().f_TagResolved(), ==, "!t");
+					}
+				};
+			};
+
 			DMibTestCategory("Block")
 			{
 				NStr::CStr Text =
