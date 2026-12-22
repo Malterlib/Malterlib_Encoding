@@ -481,13 +481,14 @@ namespace NMib::NEncoding
 	template <typename t_CParent>
 	auto TCJsonValue<t_CParent>::operator = (TCJsonValue const &_Value) -> CValue &
 	{
-		this->mp_Value = _Value.mp_Value;
-
 		if constexpr (CValue::mc_bPreserveComments)
 			this->mp_ValueTrivia = _Value.mp_ValueTrivia;
 
 		if constexpr (CValue::mc_bPreserveYamlMetadata)
 			this->mp_ValueYamlMetadata = _Value.mp_ValueYamlMetadata;
+
+		// Last, because the value this one lets go of can own the source
+		this->mp_Value = _Value.mp_Value;
 
 		return static_cast<CValue &>(*this);
 	}
@@ -497,13 +498,15 @@ namespace NMib::NEncoding
 	{
 		auto Temp = fg_Move(_Value.mp_Value);
 		_Value.mp_Value.template f_Set<EJsonType_Invalid>();
-		this->mp_Value = fg_Move(Temp);
 
 		if constexpr (CValue::mc_bPreserveComments)
 			this->mp_ValueTrivia = fg_Move(_Value.mp_ValueTrivia);
 
 		if constexpr (CValue::mc_bPreserveYamlMetadata)
 			this->mp_ValueYamlMetadata = fg_Move(_Value.mp_ValueYamlMetadata);
+
+		// Last, because the value this one lets go of can own the source
+		this->mp_Value = fg_Move(Temp);
 
 		return static_cast<CValue &>(*this);
 	}
