@@ -48,7 +48,8 @@ namespace NMib::NEncoding::NPrivate
 		static constexpr bool mc_bCustomParse = true;
 		static constexpr bool mc_bCustomGenerate = true;
 
-		NContainer::TCVector<umint> m_InEscapeParseDepth;
+		NContainer::TCVector<umint> m_PlainMemberDepths; // Depths of open objects awaiting a decision on $value or $escape
+		umint m_InPlainMemberDepth = 0;                  // Depth of the object whose member is being read as plain JSON, or zero outside such a member
 
 	private:
 		static bool fsp_HasComment(NStr::CStr const &_Trivia);
@@ -63,9 +64,6 @@ namespace NMib::NEncoding::NPrivate
 
 		template <typename tf_CJson>
 		static void fsp_SetComposedTrivia(tf_CJson &o_Value, NStr::CStr &&_Trivia);
-
-		template <typename tf_CJson>
-		static void fsp_AppendComposedTriviaToLastObjectValue(tf_CJson &o_Value, NStr::CStr &&_Trivia);
 
 		template <typename tf_CParseContext, typename tf_CJson, typename tf_CGeneratedValue>
 		static void fsp_SetGeneratedSemanticValueTrivia(tf_CGeneratedValue &o_Value, tf_CJson const &_Source);

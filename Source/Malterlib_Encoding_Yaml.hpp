@@ -9,8 +9,11 @@
 #include "Malterlib_Encoding_EJson.h"
 #include <Mib/Encoding/Base64>
 
+#include "Malterlib_Encoding_Yaml_ParseNode.h"
 #include "Malterlib_Encoding_Yaml_Common.hpp"
+#include "Malterlib_Encoding_Yaml_UserType.hpp"
 #include "Malterlib_Encoding_Yaml_ParseScalar.hpp"
+#include "Malterlib_Encoding_Yaml_ParseNode.hpp"
 #include "Malterlib_Encoding_Yaml_ParseBlock.hpp"
 #include "Malterlib_Encoding_Yaml_ParseFlow.hpp"
 #include "Malterlib_Encoding_Yaml_GenerateFlow.hpp"
@@ -38,38 +41,72 @@ namespace NMib::NEncoding
 		CValue Output;
 		NStr::CStr ToParse = _String;
 		uch8 const *pParse = reinterpret_cast<uch8 const *>(ToParse.f_GetStr());
+		uch8 const *pEnd = pParse + ToParse.f_GetLen();
 
 		tf_CParseContext Context;
 		Context.m_pStartParse = pParse;
 		Context.m_FileName = _FileName;
 		Context.m_Flags = _Flags;
+		Context.m_pEnd = pEnd;
+		NYaml::fg_FindNextYamlUnprintable(Context, pParse);
+
+		// Nested aliases can expand exponentially. Cap the allowance even for large inputs so padding cannot raise it indefinitely.
+		Context.m_nMaxAliasNodes = umint
+			(
+				fg_Clamp
+				(
+					uint64(ToParse.f_GetLen()) * tf_CParseContext::mc_nMaxAliasNodesPerByte
+					, uint64(tf_CParseContext::mc_nMaxAliasNodesSmall)
+					, uint64(tf_CParseContext::mc_nMaxAliasNodesLarge)
+				)
+			)
+		;
 
 		CMetadataString LeadingComment;
-		NYaml::fg_ParseYamlWhiteSpaceAndComments(pParse, Context, LeadingComment);
+		NYaml::fg_SkipYamlDocumentPrefix(pParse, Context, LeadingComment);
 		NYaml::fg_EnsureYamlTagHandles(Context);
 		NYaml::fg_ParseYamlDirectives(pParse, Context, LeadingComment);
 
-		if (NYaml::fg_IsYamlDocumentMarker(pParse, '-'))
+		if (NYaml::fg_AtYamlLineStart(pParse, Context.m_pStartParse) && NYaml::fg_IsYamlDocumentMarker(pParse, '-'))
 		{
 			pParse += 3;
-			NYaml::fg_ParseYamlWhiteSpaceAndComments(pParse, Context, LeadingComment);
+			NYaml::fg_SkipYamlSeparation<false>(pParse, Context, LeadingComment);
 		}
 
 		NYaml::TCYamlAnchors<CValue> Anchors;
-		NYaml::fg_ParseYamlNode(Output, pParse, Context, Anchors);
-		CMetadataString RootLineComment;
-		if (!NYaml::fg_AtYamlLineStart(pParse, Context.m_pStartParse))
-			NYaml::fg_ConsumeYamlLineEnd(pParse, Context, RootLineComment);
+		NYaml::fg_ParseYamlValueWithHooks
+			(
+				Output
+				, pParse
+				, Context
+				, [&]
+				{
+					NYaml::fg_ParseYamlRootNode(Output, pParse, Context, Anchors);
+				}
+			)
+		;
+
 		CMetadataString TrailingComment;
-		NYaml::fg_ParseYamlWhiteSpaceAndComments(pParse, Context, TrailingComment);
+		NYaml::fg_SkipYamlSeparation<false>(pParse, Context, TrailingComment);
+
+		auto fAtMarker = [&](uch8 _MarkerCharacter)
+			{
+				return NYaml::fg_AtYamlLineStart(pParse, Context.m_pStartParse) && NYaml::fg_IsYamlDocumentMarker(pParse, _MarkerCharacter);
+			}
+		;
+
+		bool bEnded = fAtMarker('.');
+		if (bEnded)
+			NYaml::fg_SkipYamlDocumentPrefix(pParse, Context, TrailingComment);
+
+		// A trailing % can be indented, so it need not start a directive.
+		if (fAtMarker('-') || (bEnded && *pParse == '%'))
+			NYaml::fg_ThrowYamlParseError(Context, "Expected end of input after one YAML document", pParse);
 
 		if constexpr (CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 		{
 			if (!LeadingComment.f_IsEmpty())
 				Output.f_Yaml().f_SetLeadingComment(LeadingComment + Output.f_Yaml().f_LeadingComment());
-
-			if (!RootLineComment.f_IsEmpty())
-				Output.f_Yaml().f_SetLineComment(Output.f_Yaml().f_LineComment() + RootLineComment);
 
 			if (!TrailingComment.f_IsEmpty())
 				Output.f_Yaml().f_SetTrailingComment(fg_Move(TrailingComment));
@@ -77,16 +114,8 @@ namespace NMib::NEncoding
 			Output.f_Yaml().f_SetDocumentTagHandles(fg_Move(Context.m_DocumentTagHandles));
 		}
 
-		if (NYaml::fg_IsYamlDocumentMarker(pParse, '-'))
-			NYaml::fg_ThrowYamlParseError(Context, "multi-document streams not supported", pParse);
-
-		if (NYaml::fg_IsYamlDocumentMarker(pParse, '.'))
-		{
-			pParse += 3;
-			NYaml::fg_ParseYamlWhiteSpaceAndComments(pParse, Context);
-			if (NYaml::fg_IsYamlDocumentMarker(pParse, '-'))
-				NYaml::fg_ThrowYamlParseError(Context, "multi-document streams not supported", pParse);
-		}
+		// Check only through the current byte. Later bytes may belong to a quoted scalar the parser never reached.
+		NYaml::fg_CheckYamlUnprintable(Context, pParse + 1);
 
 		if (*pParse)
 			NYaml::fg_ThrowYamlParseError(Context, "Unexpected character after YAML document", pParse);

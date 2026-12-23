@@ -74,6 +74,20 @@ Import "../Core/Lib_Malterlib.MTarget"
 	}
 }
 
+// The regular Encoding tests need the YAML cases even when third-party comparison tests are disabled.
+%Repository "yaml-test-suite"
+{
+	Repository
+	{
+		Type "External"
+		DefaultUpstreamBranch "data"
+		Remotes =+ {Name: "upstream", URL: "https://github.com/yaml/yaml-test-suite.git"}
+		{
+			!!MalterlibAddUpstreams true
+		}
+	}
+}
+
 %Group "{Malterlib}/{Lib_Malterlib_Encoding}"
 {
 	%Group "Encoding"
@@ -109,6 +123,26 @@ Property
 	}
 }
 
+Property
+{
+	// Skip the name and tags indexes. Their links would embed the same cases more than once.
+	f_YamlTestSuiteCase function(string _Directory) [type(CFileCopyOptions)] = []
+	f_YamlTestSuiteCase =+ [
+		{Pattern: _Directory / "===", Recursive: true, Destination: `YamlTestSuite/@(_Directory->GetFile())`}
+		, {Pattern: _Directory / "in.yaml", Recursive: true, Destination: `YamlTestSuite/@(_Directory->GetFile())`}
+		, {Pattern: _Directory / "in.json", Recursive: true, Destination: `YamlTestSuite/@(_Directory->GetFile())`}
+		, {Pattern: _Directory / "error", Recursive: true, Destination: `YamlTestSuite/@(_Directory->GetFile())`}
+	]
+	{
+		&
+		{
+			!_Directory->GetFile() ".git"
+			!_Directory->GetFile() "name"
+			!_Directory->GetFile() "tags"
+		}
+	}
+}
+
 %Group "{Test}/{Malterlib_Encoding}"
 {
 	Compile
@@ -129,6 +163,12 @@ Property
 		]
 
 		PreprocessorDefines += "DMalterlibEnableThirdPartyComparisonTests"
+	}
+
+	Property
+	{
+		MalterlibDoExeFS true
+		MalterlibExeFSExtraFiles =+ "../../External/yaml-test-suite"->MakeAbsolute()->FindDirectoriesIn("*")->ForEach(&f_YamlTestSuiteCase)
 	}
 
 	Target.ExtraGroups =+ "{Malterlib}/{Lib_Malterlib_Cryptography}/{DependOnBoringSSL}"

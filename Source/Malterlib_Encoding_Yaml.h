@@ -302,16 +302,100 @@ namespace NMib::NEncoding
 
 namespace NMib::NEncoding::NYaml
 {
+	struct CYamlCharacterSet
+	{
+		bool m_rContains[256] = {};
+	};
+
+	enum class EYamlQuotedLines
+	{
+		mc_Any
+		, mc_One
+	};
+
+	enum class EYamlFlowText
+	{
+		mc_Tokens
+		, mc_Quoted
+	};
+
+	enum class EYamlBlockValue
+	{
+		mc_Entry           // After a sequence dash, a nested block collection can start on the same line.
+		, mc_ExplicitValue // Used after '?' and after the colon of an explicit key. A sequence may align with the key.
+		, mc_ImplicitValue // An implicit key permits a sequence aligned with the key, but block collections must start on a later line.
+	};
+
+	enum class EYamlPlainKind
+	{
+		mc_String
+		, mc_Null
+		, mc_True
+		, mc_False
+		, mc_Integer
+		, mc_PrefixedInteger // Plain 0x and 0o keys retain their spelling.
+		, mc_Float
+		, mc_Infinity
+		, mc_NegativeInfinity
+		, mc_NaN
+	};
+
+	enum class EYamlFlowComments
+	{
+		mc_All
+		, mc_AllButLeading
+		, mc_None
+	};
+
+	enum class EYamlBlockPosition
+	{
+		mc_Root
+		, mc_Sequence
+		, mc_Mapping
+	};
+
+	enum class EYamlBlockEnd
+	{
+		mc_Other
+		, mc_Scalar // Blank lines here can become part of the block scalar.
+		, mc_ScalarComment
+	};
+
+	enum class EYamlBlockContent
+	{
+		mc_Inline // Includes flow collections that span lines.
+		, mc_Scalar
+		, mc_Collection
+	};
+
+	enum class EYamlIntegerResult
+	{
+		mc_Stored
+		, mc_NotAnInteger
+		, mc_OutOfRange
+	};
+
 	struct CParseContext : public NJson::CParseContext
 	{
 		static constexpr bool mc_bRecordYamlMetadata = false;
 		static constexpr bool mc_bAllowBlockStyle = true;
 		static constexpr bool mc_bAllowFlowStyle = true;
 		static constexpr bool mc_bAllowDuplicateKeys = false;
+		static constexpr umint mc_nMaxDepth = 128;                 // Checked during parsing and emission. The recursive anchor scan runs before the emission check.
+		static constexpr umint mc_nMaxAliasNodesPerByte = 8;       // Aliases and expanded tag prefixes share this allowance per input byte.
+		static constexpr umint mc_nMaxAliasNodesSmall = 500'000;   // Minimum allowance per document
+		static constexpr umint mc_nMaxAliasNodesLarge = 2'000'000; // Maximum allowance per document
 
 		NContainer::TCMap<NStr::CStr, NStr::CStr> m_TagHandles;
 		NContainer::TCMap<NStr::CStr, NStr::CStr> m_DocumentTagHandles;
 		umint m_nFlowDepth = 0;
+		umint m_nDeepest = 0;                 // Maximum absolute collection depth in the innermost open anchor, including expanded aliases
+		umint m_nAliasNodes = 0;
+		umint m_nMaxAliasNodes = 0;
+		uch8 const *m_pUnprintable = nullptr; // Next byte requiring a context check, or null if none remains
+		uch8 const *m_pEnd = nullptr;
+		bool m_bInMappingKey = false;
+		smint m_ContentParentIndent = -1;     // Indentation of the enclosing block for flow and quoted continuation lines, or -1 at the root
 	};
 
 	struct CRecordingParseContext : public CParseContext

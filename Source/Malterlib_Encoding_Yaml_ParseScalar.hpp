@@ -5,7 +5,31 @@
 
 namespace NMib::NEncoding::NYaml
 {
-	template <typename tf_CParseContext>
+	// An escaped break suppresses the folding space. Each intervening blank line still contributes a line feed.
+	template <EYamlQuotedLines tf_Lines, typename tf_CAppender, typename tf_CParseContext>
+	inline_never void fg_FoldYamlQuotedLineBreak(tf_CAppender &o_Appender, uch8 const * &o_pParse, tf_CParseContext &_Context, bool _bEscapedLineBreak = false)
+	{
+		if constexpr (tf_Lines == EYamlQuotedLines::mc_One)
+			fg_ThrowYamlParseError(_Context, "An implicit YAML key must fit on one line", o_pParse);
+
+		umint nEmptyLines = fg_SkipYamlFlowLineBreak<EYamlFlowText::mc_Quoted>(o_pParse, _Context);
+
+		if (nEmptyLines == 0 && !_bEscapedLineBreak)
+			o_Appender += ' ';
+
+		for (umint iEmptyLine = 0; iEmptyLine < nEmptyLines; ++iEmptyLine)
+			o_Appender += '\n';
+	}
+
+	inline uch8 const *fg_TrimYamlLineEnd(uch8 const *_pStart, uch8 const *_pEnd)
+	{
+		while (_pEnd > _pStart && (_pEnd[-1] == ' ' || _pEnd[-1] == '\t'))
+			--_pEnd;
+
+		return _pEnd;
+	}
+
+	template <EYamlQuotedLines tf_Lines = EYamlQuotedLines::mc_Any, typename tf_CParseContext>
 	void fg_ParseYamlSingleQuotedScalar(NStr::CStr &o_String, uch8 const * &o_pParse, tf_CParseContext &_Context)
 	{
 		auto pParse = o_pParse;
@@ -16,27 +40,6 @@ namespace NMib::NEncoding::NYaml
 		;
 
 		NStr::CStr::CAppender Appender(o_String);
-		bool bHasOutput = Appender.f_GetStrLen() != 0;
-		ch8 LastChar = bHasOutput ? o_String[o_String.f_GetLen() - 1] : 0;
-
-		auto fAppendChar = [&](uch8 _Character)
-			{
-				Appender += _Character;
-				bHasOutput = true;
-				LastChar = ch8(_Character);
-			}
-		;
-
-		auto fAppendString = [&](uch8 const *_pStart, uch8 const *_pEnd)
-			{
-				if (_pStart == _pEnd)
-					return;
-
-				Appender.f_AddString(reinterpret_cast<ch8 const *>(_pStart), _pEnd - _pStart);
-				bHasOutput = true;
-				LastChar = ch8(_pEnd[-1]);
-			}
-		;
 
 		++pParse;
 		while (*pParse)
@@ -45,41 +48,35 @@ namespace NMib::NEncoding::NYaml
 			while (*pParse && *pParse != '\'' && *pParse != '\r' && *pParse != '\n')
 				++pParse;
 
-			fAppendString(pStart, pParse);
-
 			if (*pParse == '\'')
 			{
+				Appender.f_AddString(reinterpret_cast<ch8 const *>(pStart), pParse - pStart);
+
 				if (pParse[1] == '\'')
 				{
-					fAppendChar('\'');
-
+					Appender += '\'';
 					pParse += 2;
 
 					continue;
 				}
 
 				++pParse;
+				fg_PassYamlQuotedScalar(_Context, o_pParse, pParse);
 
 				return;
 			}
 
-			if (*pParse == '\r' || *pParse == '\n')
+			if (*pParse)
 			{
-				fg_ConsumeYamlLineEnd(pParse, _Context);
-
-				while (*pParse == ' ' || *pParse == '\t')
-					++pParse;
-
-				if (bHasOutput && LastChar != ' ')
-					fAppendChar(' ');
-
-				continue;
+				Appender.f_AddString(reinterpret_cast<ch8 const *>(pStart), fg_TrimYamlLineEnd(pStart, pParse) - pStart);
+				fg_FoldYamlQuotedLineBreak<tf_Lines>(Appender, pParse, _Context);
 			}
 		}
 
 		fg_ThrowYamlParseError(_Context, "Missing closing quote for YAML scalar", pParse);
 	}
 
+	// This lookahead can skip an escaped line feed in double quotes. The parser rejects that line break when reading an implicit block key.
 	inline bool fg_YamlQuotedScalarStartsCompactMapping(uch8 const *_pParse, uch8 _Quote)
 	{
 		++_pParse;
@@ -110,7 +107,7 @@ namespace NMib::NEncoding::NYaml
 		return false;
 	}
 
-	template <typename tf_CParseContext>
+	template <EYamlQuotedLines tf_Lines = EYamlQuotedLines::mc_Any, typename tf_CParseContext>
 	void fg_ParseYamlDoubleQuotedScalar(NStr::CStr &o_String, uch8 const * &o_pParse, tf_CParseContext &_Context)
 	{
 		auto pParse = o_pParse;
@@ -121,25 +118,10 @@ namespace NMib::NEncoding::NYaml
 		;
 
 		NStr::CStr::CAppender Appender(o_String);
-		bool bHasOutput = Appender.f_GetStrLen() != 0;
-		ch8 LastChar = bHasOutput ? o_String[o_String.f_GetLen() - 1] : 0;
 
 		auto fAppendChar = [&](uch8 _Character)
 			{
 				Appender += _Character;
-				bHasOutput = true;
-				LastChar = ch8(_Character);
-			}
-		;
-
-		auto fAppendString = [&](uch8 const *_pStart, uch8 const *_pEnd)
-			{
-				if (_pStart == _pEnd)
-					return;
-
-				Appender.f_AddString(reinterpret_cast<ch8 const *>(_pStart), _pEnd - _pStart);
-				bHasOutput = true;
-				LastChar = ch8(_pEnd[-1]);
 			}
 		;
 
@@ -189,8 +171,6 @@ namespace NMib::NEncoding::NYaml
 				}
 
 				Appender.f_AddUnicodeChar(ch32(_Codepoint));
-				bHasOutput = true;
-				LastChar = _Codepoint == ' ' ? ' ' : ch8(1);
 			}
 		;
 
@@ -201,11 +181,21 @@ namespace NMib::NEncoding::NYaml
 			while (*pParse && *pParse != '"' && *pParse != '\\' && *pParse != '\r' && *pParse != '\n')
 				++pParse;
 
-			fAppendString(pStart, pParse);
+			if (*pParse == '\r' || *pParse == '\n')
+			{
+				Appender.f_AddString(reinterpret_cast<ch8 const *>(pStart), fg_TrimYamlLineEnd(pStart, pParse) - pStart);
+				fg_FoldYamlQuotedLineBreak<tf_Lines>(Appender, pParse, _Context);
+
+				continue;
+			}
+
+			Appender.f_AddString(reinterpret_cast<ch8 const *>(pStart), pParse - pStart);
 
 			if (*pParse == '"')
 			{
 				++pParse;
+				fg_PassYamlQuotedScalar(_Context, o_pParse, pParse);
+
 				return;
 			}
 
@@ -214,9 +204,7 @@ namespace NMib::NEncoding::NYaml
 				++pParse;
 				if (*pParse == '\r' || *pParse == '\n')
 				{
-					fg_ConsumeYamlLineEnd(pParse, _Context);
-					while (*pParse == ' ' || *pParse == '\t')
-						++pParse;
+					fg_FoldYamlQuotedLineBreak<tf_Lines>(Appender, pParse, _Context, true);
 					continue;
 				}
 
@@ -274,274 +262,378 @@ namespace NMib::NEncoding::NYaml
 
 				continue;
 			}
-
-			if (*pParse == '\r' || *pParse == '\n')
-			{
-				fg_ConsumeYamlLineEnd(pParse, _Context);
-
-				while (*pParse == ' ' || *pParse == '\t')
-					++pParse;
-
-				if (bHasOutput && LastChar != ' ')
-					fAppendChar(' ');
-
-				continue;
-			}
 		}
 
 		fg_ThrowYamlParseError(_Context, "Missing closing quote for YAML scalar", pParse);
 	}
 
-	template <typename tf_CValue, typename tf_CToken>
-	void fg_SetYamlPlainScalar(tf_CValue &o_Value, tf_CToken const &_Token)
+	// Keep untagged hexadecimal and octal keys as strings. An alias used as a value resolves the same text numerically.
+	template <typename tf_CValue, typename tf_CToken, typename tf_CParseContext>
+	void fg_SetYamlPlainScalar(tf_CValue &o_Value, tf_CToken const &_Token, tf_CParseContext const &_Context, uch8 const *_pLocation, bool _bMappingKey)
 	{
 		auto pToken = _Token.f_GetStr();
-		auto nTokenLen = _Token.f_GetLen();
-		auto pTokenEnd = pToken + nTokenLen;
-
-		if (!nTokenLen || (nTokenLen == 1 && pToken[0] == '~'))
+		umint nTokenLen = _Token.f_GetLen();
+		switch (auto Kind = fg_GetYamlPlainKind(pToken, nTokenLen))
 		{
-			o_Value = nullptr;
-			return;
+		case EYamlPlainKind::mc_String: o_Value = _Token; break;
+		case EYamlPlainKind::mc_Null: o_Value = nullptr; break;
+		case EYamlPlainKind::mc_True: o_Value = true; break;
+		case EYamlPlainKind::mc_False: o_Value = false; break;
+		case EYamlPlainKind::mc_Integer:
+		case EYamlPlainKind::mc_PrefixedInteger:
+			if (Kind == EYamlPlainKind::mc_PrefixedInteger && _bMappingKey)
+				o_Value = _Token;
+			else if (fg_StoreYamlInteger<tf_CParseContext>(o_Value, _Token) != EYamlIntegerResult::mc_Stored)
+				fg_ThrowYamlParseError(_Context, "YAML integer out of range", _pLocation);
+			break;
+		case EYamlPlainKind::mc_Float: o_Value = fg_YamlDecimalToFloat(pToken, pToken + nTokenLen); break;
+		case EYamlPlainKind::mc_Infinity: o_Value = fp64::fs_Inf(); break;
+		case EYamlPlainKind::mc_NegativeInfinity: o_Value = -fp64::fs_Inf(); break;
+		case EYamlPlainKind::mc_NaN: o_Value = fp64::fs_QNan(); break;
 		}
+	}
 
-		// Fast path for ordinary digit-prefixed numbers; signed and leading-dot numbers still reach l_Number below.
-		if (NStr::fg_CharIsNumber(*pToken))
-			goto l_Number;
-
-		if
+	// Core tags resolve the original text directly. For a custom EJSON tag, resolve a plain payload before wrapping it in the user type.
+	template <typename tf_CValue, typename tf_CParseContext>
+	inline_never auto fg_SetYamlTaggedScalar
 		(
-			nTokenLen == 4
-			&&
-			(
-				(pToken[0] == 'n' && pToken[1] == 'u' && pToken[2] == 'l' && pToken[3] == 'l')
-				|| (pToken[0] == 'N' && pToken[1] == 'u' && pToken[2] == 'l' && pToken[3] == 'l')
-				|| (pToken[0] == 'N' && pToken[1] == 'U' && pToken[2] == 'L' && pToken[3] == 'L')
-			)
+			tf_CValue &o_Value
+			, NStr::CStr const &_Text
+			, EYamlScalarStyle _Style
+			, NStr::CStr const &_TagResolved
+			, tf_CParseContext const &_Context
+			, uch8 const *_pLocation
+			, bool _bMappingKey
 		)
+		-> void
+	{
+		if (!fg_IsYamlCoreSchemaTag(_TagResolved))
 		{
-			o_Value = nullptr;
-			return;
-		}
-
-		if
-		(
-			nTokenLen == 4
-			&&
-			(
-				(pToken[0] == 't' && pToken[1] == 'r' && pToken[2] == 'u' && pToken[3] == 'e')
-				|| (pToken[0] == 'T' && pToken[1] == 'r' && pToken[2] == 'u' && pToken[3] == 'e')
-				|| (pToken[0] == 'T' && pToken[1] == 'R' && pToken[2] == 'U' && pToken[3] == 'E')
-			)
-		)
-		{
-			o_Value = true;
-			return;
-		}
-
-		if
-		(
-			nTokenLen == 5
-			&&
-			(
-				(pToken[0] == 'f' && pToken[1] == 'a' && pToken[2] == 'l' && pToken[3] == 's' && pToken[4] == 'e')
-				|| (pToken[0] == 'F' && pToken[1] == 'a' && pToken[2] == 'l' && pToken[3] == 's' && pToken[4] == 'e')
-				|| (pToken[0] == 'F' && pToken[1] == 'A' && pToken[2] == 'L' && pToken[3] == 'S' && pToken[4] == 'E')
-			)
-		)
-		{
-			o_Value = false;
-			return;
-		}
-
-		if ((nTokenLen == 4 && pToken[0] == '.') || (nTokenLen == 5 && pToken[0] == '+' && pToken[1] == '.'))
-		{
-			auto pInf = pToken + nTokenLen - 3;
-			if ((pInf[0] == 'i' && pInf[1] == 'n' && pInf[2] == 'f') || (pInf[0] == 'I' && pInf[1] == 'n' && pInf[2] == 'f') || (pInf[0] == 'I' && pInf[1] == 'N' && pInf[2] == 'F'))
+			bool bEmpty = _Text.f_IsEmpty() && _Style == EYamlScalarStyle_Plain;
+			if (bEmpty && !_bMappingKey && (_Context.m_Flags & EJsonDialectFlag_AllowUndefined) && _TagResolved == gc_YamlUndefinedTag.m_Str)
 			{
-				o_Value = fp64::fs_Inf();
+				o_Value = tf_CValue();
+
 				return;
 			}
-		}
 
-		if (nTokenLen == 5 && pToken[0] == '-' && pToken[1] == '.')
-		{
-			if
-			(
-				(pToken[2] == 'i' && pToken[3] == 'n' && pToken[4] == 'f')
-				|| (pToken[2] == 'I' && pToken[3] == 'n' && pToken[4] == 'f')
-				|| (pToken[2] == 'I' && pToken[3] == 'N' && pToken[4] == 'F')
-			)
+			// A bare ! suppresses implicit scalar resolution.
+			bool bNonSpecific = _TagResolved == NStr::gc_Str<"!">.m_Str;
+			if (_Style == EYamlScalarStyle_Plain && !bNonSpecific && !_bMappingKey)
+				fg_SetYamlPlainScalar(o_Value, _Text, _Context, _pLocation, false);
+			else
+				o_Value = _Text;
+
+			if (!bNonSpecific && !_bMappingKey)
 			{
-				o_Value = -fp64::fs_Inf();
-				return;
-			}
-		}
+				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+					o_Value.f_Yaml().f_SetScalarStyle(_Style);
 
-		if
-		(
-			nTokenLen == 4
-			&& pToken[0] == '.'
-			&&
-			(
-				(pToken[1] == 'n' && pToken[2] == 'a' && pToken[3] == 'n')
-				|| (pToken[1] == 'N' && pToken[2] == 'a' && pToken[3] == 'N')
-				|| (pToken[1] == 'N' && pToken[2] == 'A' && pToken[3] == 'N')
-			)
-		)
-		{
-			o_Value = fp64::fs_QNan();
+				fg_SetYamlUserType(o_Value, _TagResolved);
+			}
+
 			return;
 		}
 
+		auto const &Name = _TagResolved.f_Extract(gc_YamlCoreTagPrefixLen);
+		if (Name == "str")
+			o_Value = _Text;
+		else if (Name == "int")
 		{
-		l_Number:
-			bool bNumber = false;
-			bool bFloat = false;
-			bool bLeadingDotFloat = false;
-			auto pTokenScan = pToken;
-			if (pTokenScan != pTokenEnd && (*pTokenScan == '+' || *pTokenScan == '-'))
-				++pTokenScan;
+			auto Result = fg_StoreYamlInteger<tf_CParseContext>(o_Value, _Text);
+			if (Result == EYamlIntegerResult::mc_OutOfRange)
+				fg_ThrowYamlParseError(_Context, "YAML integer out of range", _pLocation);
 
-			umint nDigits = 0;
-			while (pTokenScan != pTokenEnd && *pTokenScan >= '0' && *pTokenScan <= '9')
+			if (Result != EYamlIntegerResult::mc_Stored)
+				DMibError("Invalid YAML !!int scalar");
+		}
+		else if (Name == "float")
+		{
+			switch (fg_GetYamlPlainKind(_Text.f_GetStr(), _Text.f_GetLen()))
 			{
-				++nDigits;
-				++pTokenScan;
+			case EYamlPlainKind::mc_Integer:
+			case EYamlPlainKind::mc_Float:
+				o_Value = fg_YamlDecimalToFloat(_Text.f_GetStr(), _Text.f_GetStr() + _Text.f_GetLen());
+				break;
+			case EYamlPlainKind::mc_Infinity: o_Value = fp64::fs_Inf(); break;
+			case EYamlPlainKind::mc_NegativeInfinity: o_Value = -fp64::fs_Inf(); break;
+			case EYamlPlainKind::mc_NaN: o_Value = fp64::fs_QNan(); break;
+			default: DMibError("Invalid YAML !!float scalar"); break;
 			}
+		}
+		else if (Name == "bool")
+		{
+			auto Kind = fg_GetYamlPlainKind(_Text.f_GetStr(), _Text.f_GetLen());
+			if (Kind != EYamlPlainKind::mc_True && Kind != EYamlPlainKind::mc_False)
+				DMibError("Invalid YAML !!bool scalar");
 
-			if (pTokenScan != pTokenEnd && *pTokenScan == '.')
-			{
-				bLeadingDotFloat = nDigits == 0;
-				bFloat = true;
-				++pTokenScan;
+			o_Value = Kind == EYamlPlainKind::mc_True;
+		}
+		else if (Name == "null")
+		{
+			if (fg_GetYamlPlainKind(_Text.f_GetStr(), _Text.f_GetLen()) != EYamlPlainKind::mc_Null)
+				DMibError("Invalid YAML !!null scalar");
 
-				while (pTokenScan != pTokenEnd && *pTokenScan >= '0' && *pTokenScan <= '9')
+			o_Value = nullptr;
+		}
+		else if (Name == "binary")
+		{
+			if constexpr
+			(
+				requires
 				{
-					++nDigits;
-					++pTokenScan;
+					o_Value.f_Binary();
 				}
-			}
-
-			if (pTokenScan != pTokenEnd && (*pTokenScan == 'e' || *pTokenScan == 'E') && nDigits)
+			)
 			{
-				bFloat = true;
-				++pTokenScan;
-				if (pTokenScan != pTokenEnd && (*pTokenScan == '+' || *pTokenScan == '-'))
-					++pTokenScan;
-
-				umint nExponentDigits = 0;
-				while (pTokenScan != pTokenEnd && *pTokenScan >= '0' && *pTokenScan <= '9')
+				NStr::CStr Compact;
 				{
-					++nExponentDigits;
-					++pTokenScan;
-				}
-
-				if (!nExponentDigits)
-					nDigits = 0;
-			}
-
-			bNumber = nDigits && pTokenScan == pTokenEnd;
-
-			if (bNumber && !bFloat)
-			{
-				int64 Value = 0;
-				if (!fg_TryParseYamlInteger(_Token, Value))
-					DMibError("Number out of range");
-
-				o_Value = Value;
-			}
-			else if (bNumber && bFloat)
-			{
-				if (bLeadingDotFloat)
-				{
-					auto pToken = _Token.f_GetStr();
-					bool bHasSign = *pToken == '+' || *pToken == '-';
-					if (bHasSign)
-						++pToken;
-
-					if (nTokenLen <= 30)
+					NStr::CStr::CAppender Appender(Compact);
+					for (auto pRawScalarScan = _Text.f_GetStr(); *pRawScalarScan;)
 					{
-						NStr::CFStr32 Token;
+						while (*pRawScalarScan == ' ' || *pRawScalarScan == '\t' || *pRawScalarScan == '\r' || *pRawScalarScan == '\n')
+							++pRawScalarScan;
 
-						if (bHasSign)
-							Token += *_Token.f_GetStr();
+						auto pRangeStart = pRawScalarScan;
+						while (*pRawScalarScan && *pRawScalarScan != ' ' && *pRawScalarScan != '\t' && *pRawScalarScan != '\r' && *pRawScalarScan != '\n')
+							++pRawScalarScan;
 
-						Token += '0';
-						Token.f_AddStr(pToken, nTokenLen - (pToken - _Token.f_GetStr()));
-
-						o_Value = Token.f_ToFloat(fp64::fs_SNan());
-					}
-					else
-					{
-						NStr::CStr Token;
-						{
-							NStr::CStr::CAppender Appender(Token);
-
-							if (bHasSign)
-								Appender += *_Token.f_GetStr();
-
-							Appender += '0';
-							Appender.f_AddString(pToken, nTokenLen - (pToken - _Token.f_GetStr()));
-						}
-
-						o_Value = Token.f_ToFloat(fp64::fs_SNan());
+						Appender.f_AddString(pRangeStart, pRawScalarScan - pRangeStart);
 					}
 				}
-				else
-					o_Value = _Token.f_ToFloat(fp64::fs_SNan());
+
+				NContainer::CByteVector Binary;
+				fg_Base64Decode(Compact, Binary);
+
+				o_Value.f_SetEType(EEJsonType_Binary);
+				o_Value.f_Binary() = fg_Move(Binary);
 			}
 			else
-				o_Value = _Token;
+				o_Value = _Text;
+		}
+		else if (Name == "timestamp")
+		{
+			if constexpr
+			(
+				requires
+				{
+					o_Value.f_Date();
+				}
+			)
+			{
+				o_Value.f_SetEType(EEJsonType_Date);
+
+				if (fg_GetYamlPlainKind(_Text.f_GetStr(), _Text.f_GetLen()) == EYamlPlainKind::mc_Null)
+					o_Value.f_Date() = NTime::CTime();
+				else
+					o_Value.f_Date() = fg_ParseYamlTimestamp(_Text);
+			}
+			else
+				o_Value = _Text;
+		}
+		else if (Name == "seq")
+			DMibError("YAML !!seq tag requires a sequence");
+		else
+			DMibError("YAML !!map tag requires a mapping");
+	}
+
+	template <typename tf_CValue, typename tf_CText, typename tf_CParseContext>
+	inline_always auto fg_SetYamlScalar
+		(
+			tf_CValue &o_Value
+			, tf_CText &&_Text
+			, EYamlScalarStyle _Style
+			, NStr::CStr const &_TagResolved
+			, tf_CParseContext const &_Context
+			, uch8 const *_pLocation
+			, bool _bMappingKey
+		)
+		-> void
+	{
+		bool bEmpty = _Text.f_IsEmpty();
+		bool bPlain = _Style == EYamlScalarStyle_Plain;
+		if (!_TagResolved.f_IsEmpty())
+			fg_SetYamlTaggedScalar(o_Value, NStr::CStr(_Text), _Style, _TagResolved, _Context, _pLocation, _bMappingKey);
+		else if (bPlain)
+			fg_SetYamlPlainScalar(o_Value, _Text, _Context, _pLocation, _bMappingKey);
+		else
+			o_Value = fg_Forward<tf_CText>(_Text);
+
+		if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+		{
+			if (!bPlain || !bEmpty)
+				o_Value.f_Yaml().f_SetScalarStyle(_Style);
 		}
 	}
 
-	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_ValidateYamlMappingKeyString(NStr::CStr const &_Key, bool _bQuoted, tf_CParseContext &_Context, uch8 const *_pLocation)
+	template <typename tf_CValue>
+	inline_never void fg_ApplyYamlCollectionTag(tf_CValue &o_Value, NStr::CStr const &_TagResolved)
 	{
-		if (_bQuoted)
+		// A bare ! leaves the collection type unchanged.
+		if (_TagResolved == NStr::gc_Str<"!">.m_Str)
 			return;
 
-		tf_CValue KeyValue;
-		fg_SetYamlPlainScalar(KeyValue, _Key);
-
-		if (!KeyValue.f_IsString())
-			fg_ThrowYamlParseError(_Context, "YAML mapping key must be a string", _pLocation);
+		if (!fg_IsYamlCoreSchemaTag(_TagResolved))
+			fg_SetYamlUserType(o_Value, _TagResolved);
+		else if (_TagResolved == "tag:yaml.org,2002:seq")
+		{
+			if (!o_Value.f_IsArray())
+				DMibError("YAML !!seq tag requires a sequence");
+		}
+		else if (_TagResolved == "tag:yaml.org,2002:map")
+		{
+			if (!o_Value.f_IsObject())
+				DMibError("YAML !!map tag requires a mapping");
+		}
+		else
+			DMibError("YAML scalar tag requires a scalar value");
 	}
-
-	template <typename t_CValue>
-	struct TCYamlAnchor
-	{
-		NStr::CStr m_Name;
-		t_CValue m_Value;
-		bool m_bOpen = false;
-	};
-
-	template <typename t_CValue>
-	using TCYamlAnchors = NContainer::TCVector<TCYamlAnchor<t_CValue>>;
 
 	template <typename tf_CValue>
 	TCYamlAnchor<tf_CValue> *fg_FindAnchor(TCYamlAnchors<tf_CValue> &_Anchors, NStr::CStr const &_Name)
 	{
-		TCYamlAnchor<tf_CValue> *pFound = nullptr;
-		for (auto &Anchor : _Anchors)
-		{
-			if (Anchor.m_Name == _Name)
-				pFound = &Anchor;
-		}
+		auto *pIndex = _Anchors.m_LastByName.f_FindEqual(_Name);
 
-		return pFound;
+		return pIndex ? &_Anchors.m_Anchors[*pIndex] : nullptr;
 	}
 
 	template <typename tf_CValue>
 	TCYamlAnchor<tf_CValue> &fg_AddAnchor(TCYamlAnchors<tf_CValue> &_Anchors, NStr::CStr const &_Name)
 	{
-		auto &Anchor = _Anchors.f_Insert();
-		Anchor.m_Name = _Name;
+		_Anchors.m_LastByName[_Name] = _Anchors.m_Anchors.f_GetLen();
+
+		auto &Anchor = _Anchors.m_Anchors.f_Insert();
 		Anchor.m_bOpen = true;
+
 		return Anchor;
 	}
 
+	// Include metadata on both keys and values in the alias expansion limit.
+	template <typename tf_CYaml>
+	umint fg_GetYamlMetadataBytes(tf_CYaml const &_Yaml)
+	{
+		auto const &pStrings = _Yaml.f_MetadataSlots().m_pStringMetadata;
+		if (!pStrings)
+			return 0;
+
+		umint nBytes = pStrings->m_AnchorName.f_GetLen() + pStrings->m_AliasName.f_GetLen();
+		nBytes += pStrings->m_TagHandle.f_GetLen() + pStrings->m_TagSuffix.f_GetLen() + pStrings->m_TagResolved.f_GetLen();
+		nBytes += pStrings->m_LeadingComment.f_GetLen() + pStrings->m_LineComment.f_GetLen();
+
+		if constexpr
+		(
+			requires
+			{
+				pStrings->m_TrailingComment;
+			}
+		)
+		{
+			nBytes += pStrings->m_TrailingComment.f_GetLen();
+		}
+
+		return nBytes;
+	}
+
+	// The caller rejects any count above _nMax, so an over-limit count can omit the rest of the subtree.
+	template <typename tf_CValue>
+	void fg_CountYamlNodes(tf_CValue const &_Value, umint &o_nNodes, umint _nMax)
+	{
+		++o_nNodes;
+		if constexpr (tf_CValue::mc_bPreserveYamlMetadata)
+			o_nNodes += fg_GetYamlMetadataBytes(_Value.f_Yaml()) / gc_YamlCopiedNodeBytes;
+
+		if (o_nNodes > _nMax)
+			return;
+
+		if (_Value.f_IsString())
+		{
+			o_nNodes += _Value.f_String().f_GetLen() / gc_YamlCopiedNodeBytes;
+
+			return;
+		}
+
+		if constexpr
+		(
+			requires
+			{
+				_Value.f_IsUserType();
+			}
+		)
+		{
+			if (_Value.f_IsUserType())
+			{
+				o_nNodes += _Value.f_UserType().m_Type.f_GetLen() / gc_YamlCopiedNodeBytes;
+				fg_CountYamlNodes(_Value.f_UserType().m_Value, o_nNodes, _nMax);
+
+				return;
+			}
+
+			if (_Value.f_IsBinary())
+			{
+				o_nNodes += _Value.f_Binary().f_GetLen() / gc_YamlCopiedNodeBytes;
+
+				return;
+			}
+		}
+
+		if (_Value.f_IsObject())
+		{
+			for (auto const &Child : _Value.f_Object())
+			{
+				o_nNodes += Child.f_Name().f_GetLen() / gc_YamlCopiedNodeBytes;
+				if constexpr (tf_CValue::mc_bPreserveYamlMetadata)
+					o_nNodes += fg_GetYamlMetadataBytes(Child.f_KeyYaml()) / gc_YamlCopiedNodeBytes;
+
+				fg_CountYamlNodes(Child.f_Value(), o_nNodes, _nMax);
+				if (o_nNodes > _nMax)
+					return;
+			}
+		}
+		else if (_Value.f_IsArray())
+		{
+			for (auto const &Child : _Value.f_Array())
+			{
+				fg_CountYamlNodes(Child, o_nNodes, _nMax);
+				if (o_nNodes > _nMax)
+					return;
+			}
+		}
+	}
+
+	template <typename tf_CValue>
+	void fg_SetYamlKeyAnchor(TCYamlAnchor<tf_CValue> &o_Anchor, NStr::CStr const &_Text, EYamlScalarStyle _Style, NStr::CStr const &_TagResolved)
+	{
+		o_Anchor.m_Value = _Text;
+		o_Anchor.m_bKeyText = true;
+		o_Anchor.m_KeyStyle = _Style;
+		o_Anchor.m_KeyTagResolved = _TagResolved;
+		o_Anchor.m_bOpen = false;
+	}
+
+	template <typename tf_CParseContext>
+	inline_always void fg_CheckYamlAliasNodes(tf_CParseContext &_Context, uch8 const *_pLocation)
+	{
+		if (_Context.m_nAliasNodes > _Context.m_nMaxAliasNodes)
+			fg_ThrowYamlParseError(_Context, "YAML alias exceeds the document expansion limit", _pLocation);
+	}
+
 	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_ParseYamlNode(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors);
+	void fg_SetYamlAliasValue(tf_CValue &o_Value, TCYamlAnchor<tf_CValue> const &_Anchor, tf_CParseContext &_Context, uch8 const *_pLocation, bool _bMappingKey)
+	{
+		// An alias can exceed the nesting limit even when both the anchor and the alias are shallow in the source.
+		fg_CheckYamlDepth(_Context, _Anchor.m_nDepth, _pLocation);
+
+		bool bResolveKey = _Anchor.m_bKeyText && !_bMappingKey;
+		if (bResolveKey)
+			_Context.m_nAliasNodes += 1 + (_Anchor.m_Value.f_String().f_GetLen() + _Anchor.m_KeyTagResolved.f_GetLen()) / gc_YamlCopiedNodeBytes;
+		else
+			fg_CountYamlNodes(_Anchor.m_Value, _Context.m_nAliasNodes, _Context.m_nMaxAliasNodes);
+
+		fg_CheckYamlAliasNodes(_Context, _pLocation);
+
+		if (bResolveKey)
+			fg_SetYamlScalar(o_Value, _Anchor.m_Value.f_String(), _Anchor.m_KeyStyle, _Anchor.m_KeyTagResolved, _Context, _pLocation, false);
+		else
+			o_Value = _Anchor.m_Value;
+	}
 }

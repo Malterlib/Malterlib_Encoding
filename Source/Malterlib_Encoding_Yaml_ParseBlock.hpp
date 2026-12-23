@@ -12,56 +12,57 @@ namespace NMib::NEncoding::NYaml
 		while (_pParse[nIndent] == ' ')
 			++nIndent;
 
+		// Tabs on blank or comment-only lines do not set the indentation of the next node.
 		if (_pParse[nIndent] == '\t')
-			fg_ThrowYamlParseError(_Context, "Tabs are not allowed in YAML block indentation", _pParse + nIndent);
+		{
+			auto pContent = _pParse + nIndent;
+			while (*pContent == ' ' || *pContent == '\t')
+				++pContent;
+
+			if (*pContent && *pContent != '\r' && *pContent != '\n' && *pContent != '#')
+				fg_ThrowYamlParseError(_Context, "Tabs are not allowed in YAML block indentation", _pParse + nIndent);
+		}
 
 		return nIndent;
 	}
 
-	inline bool fg_AtYamlLineStart(uch8 const *_pParse, uch8 const *_pStart)
-	{
-		return _pParse == _pStart || _pParse[-1] == '\n' || _pParse[-1] == '\r';
-	}
-
-	inline bool fg_AtYamlDocumentEndMarker(uch8 const *_pParse, uch8 const *_pStart)
-	{
-		return fg_AtYamlLineStart(_pParse, _pStart) && fg_IsYamlDocumentMarker(_pParse, '.');
-	}
-
+	// A document marker must start in column zero even if the caller has already skipped indentation.
 	inline bool fg_AtYamlDocumentMarker(uch8 const *_pParse, uch8 const *_pStart)
 	{
 		return fg_AtYamlLineStart(_pParse, _pStart) && (fg_IsYamlDocumentMarker(_pParse, '-') || fg_IsYamlDocumentMarker(_pParse, '.'));
 	}
 
-	// Look for a mapping separator outside the quoted key and before any comment.
+	inline uch8 const *fg_SkipYamlProperties(uch8 const *_pNode)
+	{
+		while (*_pNode == '!' || *_pNode == '&')
+		{
+			while (!fg_IsYamlSeparation(*_pNode))
+				++_pNode;
+
+			while (*_pNode == ' ' || *_pNode == '\t')
+				++_pNode;
+		}
+
+		return _pNode;
+	}
+
+	// Look for a block mapping separator before any comment. Flow collection keys need separate lookahead to skip nested delimiters.
 	inline bool fg_YamlLineHasMappingIndicator(uch8 const *_pLine)
 	{
-		auto pLineScan = _pLine;
-		while (*pLineScan == '!' || *pLineScan == '&')
-		{
-			while (*pLineScan && *pLineScan != ' ' && *pLineScan != '\t' && *pLineScan != '\r' && *pLineScan != '\n')
-				++pLineScan;
-
-			while (*pLineScan == ' ' || *pLineScan == '\t')
-				++pLineScan;
-		}
+		auto pLineScan = fg_SkipYamlProperties(_pLine);
 
 		// A quote inside a plain key is literal, as in it's: x.
 		if (*pLineScan == '\'' || *pLineScan == '"')
-		{
-			auto Quote = *pLineScan++;
-			while (true)
-			{
-				if (!*pLineScan || *pLineScan == '\r' || *pLineScan == '\n')
-					return false;
+			return fg_YamlQuotedScalarStartsCompactMapping(pLineScan, *pLineScan);
 
-				if (Quote == '"' && *pLineScan == '\\' && pLineScan[1])
-					pLineScan += 2;
-				else if (Quote == '\'' && *pLineScan == '\'' && pLineScan[1] == '\'')
-					pLineScan += 2;
-				else if (*pLineScan++ == Quote)
-					break;
-			}
+		if (*pLineScan == '[' || *pLineScan == '{')
+			return false;
+
+		// A colon next to an alias belongs to its name.
+		if (*pLineScan == '*')
+		{
+			while (!fg_IsYamlSeparation(*pLineScan))
+				++pLineScan;
 		}
 
 		for (auto pKeyStart = pLineScan;; ++pLineScan)
@@ -80,7 +81,91 @@ namespace NMib::NEncoding::NYaml
 		}
 	}
 
-	// In a flow collection a comma or closing bracket can follow an empty node.
+	inline bool fg_YamlLineHasFlowKey(uch8 const *_pLine)
+	{
+		auto pLineScan = fg_SkipYamlProperties(_pLine);
+		if (*pLineScan != '[' && *pLineScan != '{')
+			return false;
+
+		umint nDepth = 0;
+		do
+		{
+			switch (*pLineScan)
+			{
+			case 0:
+			case '\r':
+			case '\n':
+				return false;
+			case '[':
+			case '{':
+				++nDepth;
+				break;
+			case ']':
+			case '}':
+				--nDepth;
+				break;
+			case '\'':
+			case '"':
+				// A quote inside a plain scalar is literal.
+				if (fg_IsYamlSeparation(pLineScan[-1]) || gc_YamlFlowIndicators.m_rContains[pLineScan[-1]] || pLineScan[-1] == ':')
+				{
+					auto Quote = *pLineScan++;
+					while (*pLineScan != Quote || (Quote == '\'' && pLineScan[1] == '\''))
+					{
+						if (*pLineScan == Quote || (Quote == '"' && *pLineScan == '\\'))
+							++pLineScan;
+
+						if (!*pLineScan || *pLineScan == '\r' || *pLineScan == '\n')
+							return false;
+
+						++pLineScan;
+					}
+				}
+				break;
+			default: break;
+			}
+
+			++pLineScan;
+		}
+		while (nDepth);
+
+		while (*pLineScan == ' ' || *pLineScan == '\t')
+			++pLineScan;
+
+		return *pLineScan == ':' && fg_IsYamlSeparation(pLineScan[1]);
+	}
+
+	// Properties at the start of this line can belong to a key even when the enclosing mapping already has properties.
+	inline bool fg_YamlLineHasKeyProperties(uch8 const *_pLine)
+	{
+		return fg_YamlLineHasMappingIndicator(_pLine) || fg_YamlLineHasFlowKey(_pLine);
+	}
+
+	inline bool fg_YamlLineStartsBlockCollection(uch8 const *_pLine)
+	{
+		return ((*_pLine == '-' || *_pLine == '?') && fg_IsYamlSeparation(_pLine[1])) || fg_YamlLineHasMappingIndicator(_pLine);
+	}
+
+	// Return true if a tab follows the indentation. Tabs can separate a scalar or flow collection from the indentation,
+	// but a block collection must be indented entirely with spaces.
+	template <typename tf_CParseContext>
+	bool fg_SkipYamlTabsAfterIndent(uch8 const * &o_pContent, tf_CParseContext &_Context)
+	{
+		if (*o_pContent != '\t')
+			return false;
+
+		auto pTab = o_pContent;
+		while (*o_pContent == ' ' || *o_pContent == '\t')
+			++o_pContent;
+
+		if (fg_YamlLineStartsBlockCollection(o_pContent))
+			fg_ThrowYamlParseError(_Context, "Tabs are not allowed in YAML block indentation", pTab);
+
+		return true;
+	}
+
+	// A comma or closing bracket in a flow collection can follow an empty node.
+	// The indicators '-', '?' and ':' can start plain text when the next character is also part of the scalar.
 	inline_always bool fg_IsYamlIndicatorBeforePlainScalar(uch8 const *_pParse, bool _bInFlowCollection)
 	{
 		switch (*_pParse)
@@ -94,69 +179,20 @@ namespace NMib::NEncoding::NYaml
 		case '%':
 		case '@':
 		case '`':
+		case '#':
 			return true;
 		case '-':
 		case '?':
 		case ':':
-			return fg_IsYamlSeparation(_pParse[1]);
+			return fg_IsYamlSeparation(_pParse[1]) || (_bInFlowCollection && gc_YamlFlowIndicators.m_rContains[_pParse[1]]);
 		default: return false;
 		}
 	}
 
-	// Accept a nested mapping in a: b: c, but keep a value such as Can't connect: timeout intact.
-	inline bool fg_YamlSameLineValueIsCompactMapping(uch8 const *_pLine)
-	{
-		for (auto pLineScan = _pLine; *pLineScan && *pLineScan != '\r' && *pLineScan != '\n' && *pLineScan != '#'; ++pLineScan)
-		{
-			if (*pLineScan == '\'' || *pLineScan == '"')
-				return pLineScan == _pLine && fg_YamlLineHasMappingIndicator(_pLine);
-
-			if (*pLineScan == ':' && fg_IsYamlSeparation(pLineScan[1]))
-				return true;
-		}
-
-		return false;
-	}
-
-	inline bool fg_IsYamlScalarContentLine(uch8 const *_pLine)
-	{
-		switch (*_pLine)
-		{
-		case 0:
-		case '\r':
-		case '\n':
-		case '#':
-		case '{':
-		case '[':
-		case ']':
-		case '}':
-		case ',':
-		case '!':
-		case '&':
-		case '*':
-		case '|':
-		case '>':
-		case '%':
-		case '@':
-		case '`':
-			return false;
-		case '-':
-		case '?':
-		case ':':
-			if (fg_IsYamlSeparation(_pLine[1]))
-				return false;
-
-			break;
-		default: break;
-		}
-
-		return !fg_YamlLineHasMappingIndicator(_pLine);
-	}
-
-	// Accumulate the tag and anchor across lines so a duplicate on a later line is still an error.
+	// Accumulate properties one line at a time. Existing output values count toward the limit of one tag and one anchor per node.
 	// o_pWhitespaceStart points just past the last property, before any spaces that belong to a line comment.
 	template <typename tf_CParseContext, typename tf_CTagString>
-	void fg_ParseYamlContentLineProperties
+	auto fg_ParseYamlProperties
 		(
 			uch8 const * &o_pParse
 			, tf_CParseContext &_Context
@@ -166,6 +202,7 @@ namespace NMib::NEncoding::NYaml
 			, NStr::CStr &o_TagResolved
 			, uch8 const * &o_pWhitespaceStart
 		)
+		-> void
 	{
 		while (*o_pParse == '!' || *o_pParse == '&')
 		{
@@ -189,7 +226,7 @@ namespace NMib::NEncoding::NYaml
 					fg_ThrowYamlParseError(_Context, "A YAML node can have only one anchor", o_pParse);
 
 				++o_pParse;
-				o_AnchorName = fg_ParseYamlName(o_pParse, _Context);
+				o_AnchorName = fg_ParseYamlAnchorName(o_pParse, _Context);
 			}
 
 			o_pWhitespaceStart = o_pParse;
@@ -222,7 +259,10 @@ namespace NMib::NEncoding::NYaml
 		{
 			auto pRawLine = pParse;
 			auto pLine = pParse;
-			auto nIndent = fg_GetYamlLineIndent(pLine, _Context);
+			while (*pLine == ' ')
+				++pLine;
+
+			auto nIndent = umint(pLine - pParse);
 
 			while (*pLine == ' ' || *pLine == '\t')
 				++pLine;
@@ -232,7 +272,7 @@ namespace NMib::NEncoding::NYaml
 				if (nIndent < _MinCommentIndent)
 					break;
 
-				while (*pLine && *pLine != '\n')
+				while (*pLine && *pLine != '\r' && *pLine != '\n')
 					++pLine;
 
 				if constexpr (!NTraits::cIsSame<tf_CLeadingComment, CEmpty>)
@@ -242,10 +282,8 @@ namespace NMib::NEncoding::NYaml
 					Appender += '\n';
 				}
 
-				if (*pLine == '\n')
-					++pLine;
-
 				pParse = pLine;
+				NStr::fg_ParseEndOfLine(pParse);
 
 				continue;
 			}
@@ -287,10 +325,59 @@ namespace NMib::NEncoding::NYaml
 				continue;
 			}
 
+			if (!*pLine)
+				pParse = pLine;
+
 			break;
 		}
 
 		return pLeading;
+	}
+
+	// Consume less-indented comments here only if the next content line has _Indent leading spaces.
+	// A sequence and its enclosing mapping can share that indentation.
+	template <typename tf_CParseContext, typename tf_CLeadingComment, typename tf_CTrailingComment>
+	inline_always auto fg_SkipYamlBlockEntryBlankLines
+		(
+			uch8 const * &o_pParse
+			, tf_CParseContext &_Context
+			, tf_CLeadingComment &o_LeadingComment
+			, umint _Indent
+			, tf_CTrailingComment &o_TrailingCommentBeforeBlank
+		)
+		-> uch8 const *
+	{
+		auto pContent = o_pParse;
+		while (*pContent == ' ')
+			++pContent;
+
+		if (!fg_IsYamlSeparation(*pContent) && *pContent != '#')
+			return o_pParse;
+
+		auto pLeading = fg_SkipYamlBlockBlankLines(o_pParse, _Context, o_LeadingComment, _Indent, o_TrailingCommentBeforeBlank);
+
+		auto pComment = o_pParse;
+		while (*pComment == ' ' || *pComment == '\t')
+			++pComment;
+
+		if (*pComment != '#')
+			return pLeading;
+
+		auto pNextEntry = o_pParse;
+		CEmpty NoComment;
+		fg_SkipYamlBlockBlankLines(pNextEntry, _Context, NoComment, 0, NoComment);
+
+		umint nNextIndent = 0;
+		while (pNextEntry[nNextIndent] == ' ')
+			++nNextIndent;
+
+		if (!*pNextEntry || nNextIndent != _Indent)
+			return pLeading;
+
+		auto pComments = o_pParse;
+		auto pRemainingLeading = fg_SkipYamlBlockBlankLines(o_pParse, _Context, o_LeadingComment, 0, o_TrailingCommentBeforeBlank);
+
+		return pRemainingLeading == pComments ? pLeading : pRemainingLeading;
 	}
 
 	template <typename tf_CParseContext, typename tf_CLeadingComment>
@@ -323,7 +410,7 @@ namespace NMib::NEncoding::NYaml
 		while (*pParse == ' ' || *pParse == '\t')
 			++pParse;
 
-		if (*pParse == '#')
+		if (fg_IsYamlCommentStart(pParse, _Context.m_pStartParse))
 		{
 			while (*pParse && *pParse != '\n' && *pParse != '\r')
 				++pParse;
@@ -335,6 +422,9 @@ namespace NMib::NEncoding::NYaml
 			}
 		}
 
+		if (*pParse && *pParse != '\r' && *pParse != '\n')
+			fg_ThrowYamlParseError(_Context, "Unexpected character after YAML node", pParse);
+
 		NStr::fg_ParseEndOfLine(pParse);
 	}
 
@@ -345,20 +435,46 @@ namespace NMib::NEncoding::NYaml
 		fg_ConsumeYamlLineEnd(o_pParse, _Context, LineComment);
 	}
 
-	template <typename tf_CParseContext>
-	NStr::CStr fg_TakeYamlLineCommentRaw(uch8 const * &o_pParse, tf_CParseContext &_Context)
+	// Skip comments, blank lines, end markers and line-initial byte order marks before a document.
+	// Reset the input origin after each mark so the next byte starts a line and the mark does not count toward error locations.
+	template <typename tf_CParseContext, typename tf_CComments>
+	void fg_SkipYamlDocumentPrefix(uch8 const * &o_pParse, tf_CParseContext &_Context, tf_CComments &o_Comments)
 	{
-		auto pParse = o_pParse;
-		auto UpdateParse = g_OnScopeExit / [&]
+		while (true)
+		{
+			fg_SkipYamlSeparation<false>(o_pParse, _Context, o_Comments);
+
+			if (!fg_AtYamlLineStart(o_pParse, _Context.m_pStartParse))
+				return;
+
+			if (fg_IsYamlByteOrderMark(o_pParse))
 			{
-				o_pParse = pParse;
+				fg_CheckYamlUnprintable(_Context, o_pParse);
+
+				auto Location = _Context.template f_GetLocation<tf_CParseContext>(o_pParse);
+				_Context.m_StartLine = Location.m_Line - 1;
+				_Context.m_StartColumn = Location.m_Column - 1;
+				_Context.m_StartCharacter = Location.m_Character;
+
+				o_pParse += 3;
+				_Context.m_pStartParse = o_pParse;
+				fg_FindNextYamlUnprintable(_Context, o_pParse);
 			}
-		;
+			else if (fg_IsYamlDocumentMarker(o_pParse, '.'))
+			{
+				o_pParse += 3;
 
-		NStr::CStr LineComment;
-		fg_ConsumeYamlLineEnd(pParse, _Context, LineComment);
-
-		return LineComment;
+				tf_CComments MarkerComment;
+				fg_ConsumeYamlLineEnd(o_pParse, _Context, MarkerComment);
+				if constexpr (!NTraits::cIsSame<tf_CComments, CEmpty>)
+				{
+					if (!MarkerComment.f_IsEmpty())
+						o_Comments += MarkerComment.f_TrimLeft() + "\n";
+				}
+			}
+			else
+				return;
+		}
 	}
 
 	inline void fg_NormalizeYamlLineCommentForStorage(NStr::CStr &o_Comment)
@@ -389,18 +505,20 @@ namespace NMib::NEncoding::NYaml
 		++pParse;
 		o_ChompIndicator = 0;
 		o_BlockIndentHint = -1;
-		while (*pParse == '+' || *pParse == '-' || (*pParse >= '1' && *pParse <= '9'))
+		while (true)
 		{
-			if (*pParse == '+' || *pParse == '-')
+			if (!o_ChompIndicator && (*pParse == '+' || *pParse == '-'))
 				o_ChompIndicator = *pParse++;
-			else
+			else if (o_BlockIndentHint < 0 && *pParse >= '1' && *pParse <= '9')
 				o_BlockIndentHint = *pParse++ - '0';
+			else
+				break;
 		}
 
-		fg_ConsumeYamlLineEnd(pParse, _Context, o_LineComment);
+		if (!fg_IsYamlSeparation(*pParse))
+			fg_ThrowYamlParseError(_Context, "Invalid YAML block scalar header", pParse);
 
-		NStr::CStr Return;
-		umint ChildIndent = umint(_ParentIndent + (o_BlockIndentHint >= 0 ? o_BlockIndentHint : 2));
+		fg_ConsumeYamlLineEnd(pParse, _Context, o_LineComment);
 
 		// A root scalar can start in column zero, where a document marker still ends it.
 		auto fIsDocumentMarkerLine = [&](uch8 const *_pLine)
@@ -409,176 +527,144 @@ namespace NMib::NEncoding::NYaml
 			}
 		;
 
-		if (o_BlockIndentHint < 0)
+		// The first nonempty line sets the inferred indentation. Leading blank lines cannot be indented further.
+		umint ChildIndent = TCLimitsInt<umint>::mc_Max;
+		if (o_BlockIndentHint >= 0)
+			ChildIndent = umint(_ParentIndent + o_BlockIndentHint);
+		else
 		{
-			auto pScan = pParse;
-			while (*pScan)
+			umint nMaxEmptyIndent = 0;
+			for (auto pScan = pParse; *pScan;)
 			{
 				umint nIndent = 0;
 				while (pScan[nIndent] == ' ')
 					++nIndent;
 
 				auto pLine = pScan + nIndent;
-				if (*pLine != '\r' && *pLine != '\n')
+				if (*pLine && *pLine != '\r' && *pLine != '\n')
 				{
 					if (smint(nIndent) > _ParentIndent && !(nIndent == 0 && fIsDocumentMarkerLine(pLine)))
+					{
+						if (nMaxEmptyIndent > nIndent)
+							fg_ThrowYamlParseError(_Context, "Leading blank line is indented more than the first line of YAML scalar content", pLine);
+
 						ChildIndent = nIndent;
+					}
 
 					break;
 				}
 
-				fg_ConsumeYamlLineEnd(pScan, _Context);
+				nMaxEmptyIndent = fg_Max(nMaxEmptyIndent, nIndent);
+				pScan = pLine;
+				NStr::fg_ParseEndOfLine(pScan);
 			}
 		}
 
+		NStr::CStr Return;
 		{
 			NStr::CStr::CAppender Appender(Return);
-			bool bFirst = true;
-			bool bPreviousFoldKeptLineBreak = false;
+
+			auto fAddLineBreaks = [&](umint _nLineBreaks)
+				{
+					for (umint iLineBreak = 0; iLineBreak < _nLineBreaks; ++iLineBreak)
+						Appender += '\n';
+				}
+			;
+
+			// Delay each line break until the next line determines folding or the chomp indicator determines the ending.
+			umint nEmptyLines = 0;
+			bool bHasContent = false;
+			bool bPreviousKeepsLineBreak = false;
 
 			while (*pParse)
 			{
 				umint nIndent = 0;
-				while (pParse[nIndent] == ' ')
+				while (nIndent < ChildIndent && pParse[nIndent] == ' ')
 					++nIndent;
 
 				auto pLine = pParse + nIndent;
-				if (nIndent < ChildIndent && *pLine != '\r' && *pLine != '\n')
+				if (!*pLine || *pLine == '\r' || *pLine == '\n')
+				{
+					++nEmptyLines; // Count a final line of spaces even without a terminating line break.
+					pParse = pLine;
+					NStr::fg_ParseEndOfLine(pParse);
+
+					continue;
+				}
+
+				if (nIndent < ChildIndent)
+				{
+					while (*pLine == ' ' || *pLine == '\t')
+						++pLine;
+
+					if (*pLine == '\r' || *pLine == '\n')
+						fg_ThrowYamlParseError(_Context, "Tabs are not allowed in YAML block indentation", pParse + nIndent);
+
 					break;
+				}
 
 				if (nIndent == 0 && fIsDocumentMarkerLine(pLine))
 					break;
 
-				bool bMoreIndented = nIndent > ChildIndent;
-				if (nIndent >= ChildIndent)
-					pLine = pParse + ChildIndent;
-
 				auto pLineStart = pLine;
 				while (*pLine && *pLine != '\r' && *pLine != '\n')
 					++pLine;
-				auto nLineLen = pLine - pLineStart;
 
-				if (_bFolded)
-				{
-					if (bMoreIndented)
-					{
-						if (!bFirst && !bPreviousFoldKeptLineBreak)
-							Appender += '\n';
-
-						Appender.f_AddString(reinterpret_cast<ch8 const *>(pLineStart), nLineLen);
-						Appender += '\n';
-
-						bPreviousFoldKeptLineBreak = true;
-					}
-					else
-					{
-						if (nLineLen == 0)
-						{
-							Appender += '\n';
-							bPreviousFoldKeptLineBreak = true;
-						}
-						else if (!bFirst && !bPreviousFoldKeptLineBreak)
-							Appender += ' ';
-
-						Appender.f_AddString(reinterpret_cast<ch8 const *>(pLineStart), nLineLen);
-
-						if (nLineLen > 0)
-							bPreviousFoldKeptLineBreak = false;
-					}
-				}
+				// Extra indentation on either side preserves the break even in folded style.
+				bool bKeepsLineBreak = !_bFolded || *pLineStart == ' ' || *pLineStart == '\t';
+				if (!bHasContent)
+					fAddLineBreaks(nEmptyLines);
+				else if (bKeepsLineBreak || bPreviousKeepsLineBreak)
+					fAddLineBreaks(nEmptyLines + 1);
+				else if (nEmptyLines == 0)
+					Appender += ' ';
 				else
-				{
-					Appender.f_AddString(reinterpret_cast<ch8 const *>(pLineStart), nLineLen);
-					Appender += '\n';
-				}
+					fAddLineBreaks(nEmptyLines);
 
-				bFirst = false;
+				Appender.f_AddString(reinterpret_cast<ch8 const *>(pLineStart), pLine - pLineStart);
+
+				nEmptyLines = 0;
+				bHasContent = true;
+				bPreviousKeepsLineBreak = bKeepsLineBreak;
+
 				pParse = pLine;
-
-				fg_ConsumeYamlLineEnd(pParse, _Context);
+				NStr::fg_ParseEndOfLine(pParse);
 			}
+
+			if (o_ChompIndicator == '+')
+				fAddLineBreaks(nEmptyLines + (bHasContent ? 1 : 0));
+			else if (o_ChompIndicator != '-' && bHasContent)
+				Appender += '\n';
 		}
-
-		if (o_ChompIndicator == '-')
-		{
-			umint nLen = Return.f_GetLen();
-			auto pReturn = Return.f_GetStr();
-
-			while (nLen > 0 && pReturn[nLen - 1] == '\n')
-				--nLen;
-
-			if (nLen == 0)
-				Return.f_Clear();
-			else if (nLen < Return.f_GetLen())
-			{
-				Return.f_GetStrWritable()[nLen] = 0;
-				Return.f_SetStrLen(nLen);
-			}
-		}
-		else if (o_ChompIndicator != '+')
-		{
-			umint nLen = Return.f_GetLen();
-			auto pReturn = Return.f_GetStr();
-			while (nLen > 0 && pReturn[nLen - 1] == '\n')
-				--nLen;
-
-			// Clip leaves an empty scalar empty and gives nonempty content one final line feed.
-			if (nLen == 0)
-				Return.f_Clear();
-			else if (nLen < Return.f_GetLen())
-			{
-				auto pReturnWritable = Return.f_GetStrWritable();
-				pReturnWritable[nLen] = '\n';
-				pReturnWritable[nLen + 1] = 0;
-
-				Return.f_SetStrLen(nLen + 1);
-			}
-			else
-				Return += '\n';
-		}
-		else if (_bFolded && !Return.f_IsEmpty() && Return.f_GetStr()[Return.f_GetLen() - 1] != '\n')
-			Return += '\n';
 
 		return Return;
 	}
 
 	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_ParseYamlBlockNode
+	auto fg_ParseYamlBlockNode
 		(
 			tf_CValue &o_Value
 			, uch8 const * &o_pParse
 			, tf_CParseContext &_Context
 			, TCYamlAnchors<tf_CValue> &_Anchors
-			, umint _Indent
 			, umint _ParentIndent
 			, bool _bStandaloneNode = true
+			, EYamlBlockValue _ValueKind = EYamlBlockValue::mc_Entry
 		)
+		-> void
 	;
+
+	template <typename tf_CValue, typename tf_CParseContext>
+	void fg_ParseYamlBlockSequence(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors, umint _Indent, bool _bCompact = false);
+
+	template <typename tf_CValue, typename tf_CParseContext>
+	void fg_ParseYamlBlockMapping(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors, umint _Indent, bool _bCompact = false);
 
 	template <typename tf_CValue, typename tf_CParseContext>
 	void fg_SetYamlValueLeadingComment(tf_CValue &o_Value, NStr::CStr &&_Comment)
 	{
 		if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 			o_Value.f_Yaml().f_SetLeadingComment(fg_Move(_Comment));
-	}
-
-	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_PrependYamlValueLineComment(tf_CValue &o_Value, NStr::CStr &&_Comment)
-	{
-		if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-		{
-			if (!o_Value.f_Yaml().f_LineComment().f_IsEmpty())
-				_Comment += o_Value.f_Yaml().f_LineComment();
-
-			o_Value.f_Yaml().f_SetLineComment(fg_Move(_Comment));
-		}
-	}
-
-	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_SetYamlValueLineComment(tf_CValue &o_Value, NStr::CStr &&_Comment)
-	{
-		if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			o_Value.f_Yaml().f_SetLineComment(fg_Move(_Comment));
 	}
 
 	template <typename tf_CValue, typename tf_CParseContext>
@@ -629,13 +715,19 @@ namespace NMib::NEncoding::NYaml
 				auto iFirst = o_Value.f_Object().f_OrderedIterator();
 				if (iFirst)
 				{
-					fg_SetYamlKeyLeadingComment<decltype(*iFirst), tf_CParseContext>(*iFirst, fg_TempCopy(_LeadingComment));
-					fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(iFirst->f_Value(), fg_Move(_LeadingComment));
+					auto KeyComment = iFirst->f_KeyYaml().f_LeadingComment();
+					bool bShared = iFirst->f_Value().f_Yaml().f_LeadingComment() == KeyComment;
+
+					_LeadingComment += KeyComment;
+					if (bShared)
+						fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(iFirst->f_Value(), fg_TempCopy(_LeadingComment));
+					fg_SetYamlKeyLeadingComment<decltype(*iFirst), tf_CParseContext>(*iFirst, fg_Move(_LeadingComment));
 
 					return;
 				}
 			}
 
+			_LeadingComment += o_Value.f_Yaml().f_LeadingComment();
 			fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(_LeadingComment));
 		}
 	}
@@ -663,25 +755,222 @@ namespace NMib::NEncoding::NYaml
 	{
 		auto Lines = _Comment.f_Split("\n");
 		for (auto &Line : Lines)
-			Line = Line.f_TrimLeft();
+			Line = fg_TrimYamlCommentStart(Line);
 
 		return NStr::CStr::fs_Join(Lines, "\n");
 	}
 
-	// _bMappingValue permits a block sequence at the mapping key's indentation.
-	// For a sequence entry, a same-indent dash starts a sibling instead.
+	// Return true if the value is complete. Otherwise leave o_pParse at the content for the caller to resolve with the accumulated properties.
 	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_ParseYamlInlineOrNestedBlockValue
+	inline_never auto fg_ParseYamlBlockValueAfterLineBreak
+		(
+			tf_CValue &o_Value
+			, uch8 const * &o_pParse
+			, tf_CParseContext &_Context
+			, TCYamlAnchors<tf_CValue> &_Anchors
+			, TCYamlNodeProperties<tf_CValue, tf_CParseContext> &o_Properties
+			, umint _Indent
+			, smint _ContentParentIndent
+			, EYamlBlockValue _ValueKind
+		)
+		-> bool
+	{
+		while (!*o_pParse || *o_pParse == '\r' || *o_pParse == '\n' || *o_pParse == '#')
+		{
+			auto pLineEnd = o_pParse;
+			if (*o_pParse)
+			{
+				if (o_Properties.m_pEnd)
+					o_pParse = o_Properties.m_pEnd;
+
+				fg_ConsumeYamlLineEnd(o_pParse, _Context, o_Properties.m_LineComment);
+			}
+
+			o_Properties.m_pEnd = nullptr;
+
+			decltype(o_Properties.m_LeadingComment) LeadingComment;
+			auto pContentLine = o_pParse;
+			fg_SkipYamlBlockBlankLines(pContentLine, _Context, LeadingComment);
+
+			auto fKeepComment = [&]
+				{
+					if constexpr (!NTraits::cIsSame<decltype(LeadingComment), CEmpty>)
+						o_Properties.m_LeadingComment += LeadingComment;
+				}
+			;
+
+			umint nIndent = 0;
+			while (pContentLine[nIndent] == ' ')
+				++nIndent;
+
+			auto pContent = pContentLine + nIndent;
+			bool bHasProperties = !o_Properties.f_IsEmpty();
+			bool bHasContent = *pContentLine && smint(nIndent) > _ContentParentIndent && !fg_AtYamlDocumentMarker(pContentLine, _Context.m_pStartParse);
+			bool bTabbedContent = bHasContent && fg_SkipYamlTabsAfterIndent(pContent, _Context);
+
+			if (bHasProperties && bHasContent)
+			{
+				if ((*pContent == '!' || *pContent == '&') && !fg_YamlLineHasKeyProperties(pContent))
+				{
+					o_pParse = pContent;
+					o_Properties.f_Parse(o_pParse, _Context, _Anchors);
+					fKeepComment();
+
+					continue;
+				}
+
+				if (*pContent == '*' && !fg_YamlLineHasMappingIndicator(pContent))
+					fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pContent);
+			}
+
+			// A tag or anchor after a tab can still apply to a block collection that starts on a later line.
+			if (bTabbedContent && !bHasProperties)
+			{
+				o_pParse = pContent;
+				fg_ParseYamlInlineOrNestedBlockValue(o_Value, o_pParse, _Context, _Anchors, _Indent, _ValueKind);
+				fKeepComment();
+
+				return true;
+			}
+
+			// The lookahead scans through comments, so it can mistake ']: ' in a comment for the end of a collection key.
+			if (bHasProperties && bHasContent && (*pContent == '!' || *pContent == '&') && !fg_YamlLineHasMappingIndicator(pContent))
+				fg_ThrowYamlParseError(_Context, "This looks like a flow collection used as a key. Only string keys are supported", fg_SkipYamlProperties(pContent));
+
+			// Leave scalar text intact until the caller can apply its tag.
+			if (bTabbedContent || (bHasProperties && bHasContent && !fg_YamlLineStartsBlockCollection(pContent)))
+			{
+				o_pParse = pContent;
+				fKeepComment();
+
+				return false;
+			}
+
+			bool bSameIndentSequence = _ValueKind != EYamlBlockValue::mc_Entry && nIndent == _Indent && *pContent == '-' && fg_IsYamlSeparation(pContent[1]);
+			if (!bHasContent && !bSameIndentSequence)
+			{
+				bool bMappingKey = fg_IsYamlKeyNode(_Context, pContent);
+				fg_SetYamlScalar(o_Value, NStr::CStr(), EYamlScalarStyle_Plain, o_Properties.m_TagResolved, _Context, pContent, bMappingKey);
+
+				if (bMappingKey)
+					o_Properties.f_CloseKeyAnchor(o_Value, EYamlScalarStyle_Plain, _Context, _Anchors);
+
+				return true;
+			}
+
+			if constexpr (!tf_CParseContext::mc_bAllowBlockStyle)
+				fg_ThrowYamlParseError(_Context, "Block-style YAML is not allowed in this context", pLineEnd);
+
+			fg_ParseYamlBlockNode(o_Value, o_pParse, _Context, _Anchors, _Indent, o_Properties.m_TagResolved.f_IsEmpty(), _ValueKind);
+
+			if (!o_Properties.m_TagResolved.f_IsEmpty())
+			{
+				fg_ApplyYamlCollectionTag(o_Value, o_Properties.m_TagResolved);
+
+				// Preserve the distinction between properties on a separate line and properties beside the entry indicator.
+				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+					o_Value.f_Yaml().f_SetNodeStyle(EYamlNodeStyle_Unspecified);
+			}
+
+			return true;
+		}
+
+		return false;
+	}
+
+	template <typename tf_CValue, typename tf_CParseContext>
+	inline_always auto fg_ParseYamlBlockPlainScalar(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, NStr::CStr const &_TagResolved, smint _ParentIndent) -> void
+	{
+		if (fg_IsYamlIndicatorBeforePlainScalar(o_pParse, false))
+			fg_ThrowYamlParseError(_Context, "This indicator cannot start a YAML plain scalar", o_pParse);
+
+		auto fScanLine = [&](uch8 const *_pStart) inline_always_lambda
+			{
+				for (;; ++o_pParse)
+				{
+					while (!gc_YamlBlockPlainStops.m_rContains[*o_pParse])
+						++o_pParse;
+
+					if (!*o_pParse || *o_pParse == '\r' || *o_pParse == '\n')
+						return;
+
+					if (*o_pParse == '#' && (o_pParse == _pStart || o_pParse[-1] == ' ' || o_pParse[-1] == '\t'))
+						return;
+
+					if (*o_pParse == ':' && fg_IsYamlSeparation(o_pParse[1]))
+						fg_ThrowYamlParseError(_Context, "Quote the YAML scalar to include a mapping separator", o_pParse);
+				}
+			}
+		;
+
+		auto pTokenStart = o_pParse;
+		fScanLine(pTokenStart);
+
+		umint nEmptyLines = 0;
+		auto fNextLine = [&]() inline_always_lambda -> uch8 const *
+			{
+				if (*o_pParse != '\r' && *o_pParse != '\n')
+					return nullptr;
+
+				auto pNext = o_pParse;
+				umint nIndent = 0;
+				nEmptyLines = fg_SkipYamlLineBreakAndEmptyLines(pNext, nIndent);
+
+				if (!*pNext || smint(nIndent) <= _ParentIndent || fg_AtYamlDocumentMarker(pNext, _Context.m_pStartParse))
+					return nullptr;
+
+				auto pContent = pNext + nIndent;
+				while (*pContent == ' ' || *pContent == '\t')
+					++pContent;
+
+				return *pContent && *pContent != '#' ? pContent : nullptr;
+			}
+		;
+
+		auto TokenRange = fg_MakeYamlTrimmedStringPtr(pTokenStart, o_pParse);
+		auto pContent = fNextLine();
+		if (!pContent)
+		{
+			fg_SetYamlScalar(o_Value, TokenRange, EYamlScalarStyle_Plain, _TagResolved, _Context, pTokenStart, fg_IsYamlKeyNode(_Context, o_pParse));
+
+			return;
+		}
+
+		NStr::CStr Token = TokenRange;
+		{
+			NStr::CStr::CAppender Appender(Token);
+			for (; pContent; pContent = fNextLine())
+			{
+				o_pParse = pContent;
+				fScanLine(pContent);
+
+				if (nEmptyLines == 0)
+					Appender += ' ';
+
+				for (umint iEmptyLine = 0; iEmptyLine < nEmptyLines; ++iEmptyLine)
+					Appender += '\n';
+
+				Appender += fg_MakeYamlTrimmedStringPtr(pContent, o_pParse);
+			}
+		}
+
+		fg_SetYamlScalar(o_Value, fg_Move(Token), EYamlScalarStyle_Plain, _TagResolved, _Context, pTokenStart, fg_IsYamlKeyNode(_Context, o_pParse));
+	}
+
+	// Start after the entry indicator, or at the root. _Indent belongs to the enclosing collection even if the value starts on a later line.
+	template <typename tf_CValue, typename tf_CParseContext>
+	auto fg_ParseYamlInlineOrNestedBlockValue
 		(
 			tf_CValue &o_Value
 			, uch8 const * &o_pParse
 			, tf_CParseContext &_Context
 			, TCYamlAnchors<tf_CValue> &_Anchors
 			, umint _Indent
-			, bool _bMappingValue = false
+			, EYamlBlockValue _ValueKind
 		)
+		-> void
 	{
-		using CMetadataString = TCConditional<tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata, NStr::CStr, CEmpty>;
+		constexpr bool c_bRecordMetadata = tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata;
 
 		auto pParse = o_pParse;
 		auto UpdateParse = g_OnScopeExit / [&]
@@ -690,750 +979,118 @@ namespace NMib::NEncoding::NYaml
 			}
 		;
 
+		auto pSeparation = pParse;
 		while (*pParse == ' ' || *pParse == '\t')
 			++pParse;
 
-		// The root has no enclosing collection, so its scalar content can start in column zero.
-		smint ContentParentIndent = smint(_Indent);
-		if (_Context.m_ObjectArrayParseDepth == 0 && _Context.m_nFlowDepth == 0)
-			ContentParentIndent = -1;
+		// A root scalar can continue in column zero.
+		bool bRoot = _Context.m_ObjectArrayParseDepth == 0;
+		smint ContentParentIndent = bRoot ? -1 : smint(_Indent);
 
-		CMetadataString TagHandle;
-		CMetadataString TagSuffix;
-		NStr::CStr TagResolved;
-		NStr::CStr AnchorName;
-		uch8 const *pPropertyLineCommentWhitespaceStart = nullptr;
-
-		while (*pParse == '!' || *pParse == '&')
+		if (_ValueKind != EYamlBlockValue::mc_ImplicitValue && fg_YamlLineStartsBlockCollection(pParse))
 		{
-			if (*pParse == '!')
+			for (; pSeparation != pParse; ++pSeparation)
 			{
-				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-					fg_ParseYamlTag(pParse, _Context, TagHandle, TagSuffix, TagResolved);
-				else
-				{
-					NStr::CStr ScratchHandle;
-					NStr::CStr ScratchSuffix;
-					fg_ParseYamlTag(pParse, _Context, ScratchHandle, ScratchSuffix, TagResolved);
-				}
-			}
-			else
-			{
-				++pParse;
-				AnchorName = fg_ParseYamlName(pParse, _Context);
+				if (*pSeparation == '\t')
+					fg_ThrowYamlParseError(_Context, "Tabs are not allowed in YAML block indentation", pSeparation);
 			}
 
-			auto pWhitespaceStart = pParse;
-			while (*pParse == ' ' || *pParse == '\t')
-				++pParse;
-
-			if (*pParse == '#')
-			{
-				pPropertyLineCommentWhitespaceStart = pWhitespaceStart;
-
-				break;
-			}
-		}
-
-		bool bCloseAnchor = false;
-		umint iAnchor = 0;
-		if (!AnchorName.f_IsEmpty())
-		{
-			iAnchor = _Anchors.f_GetLen();
-			fg_AddAnchor(_Anchors, AnchorName);
-			bCloseAnchor = true;
-		}
-
-		auto CloseAnchor = g_OnScopeExit / [&]
-			{
-				if (bCloseAnchor)
-				{
-					auto &Anchor = _Anchors[iAnchor];
-					Anchor.m_Value = o_Value;
-					Anchor.m_bOpen = false;
-				}
-			}
-		;
-
-		auto fApplyMetadata = [&]
-			{
-				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-				{
-					if (!AnchorName.f_IsEmpty())
-						o_Value.f_Yaml().f_SetAnchor(fg_TempCopy(AnchorName));
-
-					if (!TagHandle.f_IsEmpty() || !TagResolved.f_IsEmpty())
-						o_Value.f_Yaml().f_SetTag(fg_TempCopy(TagHandle), fg_TempCopy(TagSuffix), fg_TempCopy(TagResolved));
-				}
-			}
-		;
-
-		CMetadataString PropertyLineComment;
-		CMetadataString ContentLeadingComment;
-		auto ApplyPropertyComments = g_OnScopeExit / [&]
-			{
-				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-				{
-					if (!PropertyLineComment.f_IsEmpty())
-						fg_PrependYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(PropertyLineComment));
-
-					if (!ContentLeadingComment.f_IsEmpty())
-						fg_AttachYamlLeadingCommentToFirstChildOrValue<tf_CValue, tf_CParseContext>(o_Value, fg_Move(ContentLeadingComment));
-				}
-			}
-		;
-
-		if (*pParse == '*')
-		{
-			if (!AnchorName.f_IsEmpty() || !TagResolved.f_IsEmpty())
-				fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pParse);
-
-			++pParse;
-			auto AliasName = fg_ParseYamlName(pParse, _Context);
-			auto *pAliasAnchor = fg_FindAnchor(_Anchors, AliasName);
-
-			if (!pAliasAnchor)
-				fg_ThrowYamlParseError(_Context, "Unknown YAML alias", pParse);
-
-			if (pAliasAnchor->m_bOpen)
-				fg_ThrowYamlParseError(_Context, "cyclic alias not supported", pParse);
-
-			o_Value = pAliasAnchor->m_Value;
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				o_Value.f_Yaml().f_ResetYamlMetadata();
-				o_Value.f_Yaml().f_SetAlias(fg_Move(AliasName));
-			}
-
-			fApplyMetadata();
-
-			CMetadataString LineComment;
-			fg_ConsumeYamlLineEnd(pParse, _Context, LineComment);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				if (!LineComment.f_IsEmpty())
-					fg_SetYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(LineComment));
-			}
-
-			return;
-		}
-
-		auto fParseAfterLineBreak = [&]() inline_never -> bool
-			{
-				while (!*pParse || *pParse == '\r' || *pParse == '\n' || *pParse == '#')
-				{
-					if (*pParse)
-					{
-						auto pLineCommentParse = pPropertyLineCommentWhitespaceStart ? pPropertyLineCommentWhitespaceStart : pParse;
-						fg_ConsumeYamlLineEnd(pLineCommentParse, _Context, PropertyLineComment);
-						pParse = pLineCommentParse;
-					}
-
-					pPropertyLineCommentWhitespaceStart = nullptr;
-
-					CMetadataString BlockLeadingComment;
-					auto pBlockStart = pParse;
-					fg_SkipYamlBlockBlankLines(pBlockStart, _Context, BlockLeadingComment);
-
-					auto nIndent = *pBlockStart ? fg_GetYamlLineIndent(pBlockStart, _Context) : 0;
-					bool bHasProperties = !AnchorName.f_IsEmpty() || !TagResolved.f_IsEmpty();
-					bool bHasContent = *pBlockStart && smint(nIndent) > ContentParentIndent && !fg_AtYamlDocumentMarker(pBlockStart, _Context.m_pStartParse);
-					auto pContentLine = pBlockStart + nIndent;
-
-					if (bHasProperties && bHasContent && (*pContentLine == '!' || *pContentLine == '&') && !fg_YamlLineHasMappingIndicator(pContentLine))
-					{
-						pParse = pContentLine;
-
-						uch8 const *pWhitespaceStart = nullptr;
-						fg_ParseYamlContentLineProperties(pParse, _Context, AnchorName, TagHandle, TagSuffix, TagResolved, pWhitespaceStart);
-
-						if (*pParse == '#')
-							pPropertyLineCommentWhitespaceStart = pWhitespaceStart;
-
-						if (!bCloseAnchor && !AnchorName.f_IsEmpty())
-						{
-							iAnchor = _Anchors.f_GetLen();
-							fg_AddAnchor(_Anchors, AnchorName);
-							bCloseAnchor = true;
-						}
-
-						if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-							ContentLeadingComment += BlockLeadingComment;
-
-						if (*pParse == '*')
-							fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pParse);
-
-						continue;
-					}
-
-					if (bHasProperties && bHasContent && *pContentLine == '*' && !fg_YamlLineHasMappingIndicator(pContentLine))
-						fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pContentLine);
-
-					// A tag such as !!str needs the original spelling before implicit conversion can discard it.
-					if (!TagResolved.f_IsEmpty() && bHasContent && fg_IsYamlScalarContentLine(pContentLine))
-					{
-						pParse = pBlockStart + nIndent;
-
-						if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-							ContentLeadingComment += BlockLeadingComment;
-
-						break;
-					}
-					else
-					{
-						bool bSameIndentSequence = _bMappingValue && *pBlockStart && nIndent == _Indent && pBlockStart[nIndent] == '-' && fg_IsYamlSeparation(pBlockStart[nIndent + 1]);
-
-						if (!bHasContent && !bSameIndentSequence)
-							o_Value = nullptr;
-						else
-							fg_ParseYamlBlockNode(o_Value, pParse, _Context, _Anchors, nIndent, _Indent, TagResolved.f_IsEmpty());
-
-						NStr::CStr RawScalar = o_Value.f_IsString() ? o_Value.f_String() : NStr::CStr();
-						fg_ApplyYamlTag(o_Value, TagResolved, RawScalar);
-						fApplyMetadata();
-
-						if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-						{
-							if (!TagResolved.f_IsEmpty() && (o_Value.f_IsObject() || o_Value.f_IsArray()))
-								o_Value.f_Yaml().f_SetNodeStyle(EYamlNodeStyle_Unspecified);
-						}
-
-						if constexpr
-						(
-							tf_CValue::mc_bPreserveYamlMetadata
-							&& tf_CParseContext::mc_bRecordYamlMetadata
-							&& requires
-							{
-								o_Value.f_EType();
-								o_Value.f_UserType();
-							}
-						)
-						{
-							if (!TagResolved.f_IsEmpty() && o_Value.f_EType() == EEJsonType_UserType)
-								o_Value.f_Yaml().f_SetNodeStyle(EYamlNodeStyle_Unspecified);
-						}
-
-						return true;
-					}
-				}
-
-				return false;
-			}
-		;
-
-		if ((!*pParse || *pParse == '\r' || *pParse == '\n' || *pParse == '#') && fParseAfterLineBreak())
-			return;
-
-		if (*pParse == '|')
-		{
-			uch8 ChompIndicator;
-			smint BlockIndentHint;
-			CMetadataString LineComment;
-
-			auto RawScalar = fg_ParseYamlBlockScalar(pParse, _Context, ContentParentIndent, false, ChompIndicator, BlockIndentHint, LineComment);
-			o_Value = RawScalar;
-
-			fg_ApplyYamlTag(o_Value, TagResolved, RawScalar);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				o_Value.f_Yaml().f_SetScalarStyle(EYamlScalarStyle_Literal);
-				o_Value.f_Yaml().f_SetChompIndicator(ChompIndicator);
-				o_Value.f_Yaml().f_SetBlockIndentHint(BlockIndentHint);
-
-				if (!LineComment.f_IsEmpty())
-					fg_SetYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(LineComment));
-			}
-
-			fApplyMetadata();
-
-			return;
-		}
-
-		if (*pParse == '>')
-		{
-			uch8 ChompIndicator;
-			smint BlockIndentHint;
-			NStr::CStr LineComment;
-
-			auto RawScalar = fg_ParseYamlBlockScalar(pParse, _Context, ContentParentIndent, true, ChompIndicator, BlockIndentHint, LineComment);
-			o_Value = RawScalar;
-
-			fg_ApplyYamlTag(o_Value, TagResolved, RawScalar);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				o_Value.f_Yaml().f_SetScalarStyle(EYamlScalarStyle_Folded);
-				o_Value.f_Yaml().f_SetChompIndicator(ChompIndicator);
-				o_Value.f_Yaml().f_SetBlockIndentHint(BlockIndentHint);
-
-				if (!LineComment.f_IsEmpty())
-					fg_SetYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(LineComment));
-			}
-
-			fApplyMetadata();
-
-			return;
-		}
-
-		if (*pParse == '{' || *pParse == '[')
-		{
-			fg_ParseYamlNode(o_Value, pParse, _Context, _Anchors);
-			fg_ApplyYamlTag(o_Value, TagResolved, {});
-
-			fApplyMetadata();
-
-			CMetadataString LineComment;
-			fg_ConsumeYamlLineEnd(pParse, _Context, LineComment);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				if (!LineComment.f_IsEmpty())
-					fg_SetYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(LineComment));
-			}
-
-			return;
-		}
-
-		if (*pParse == '-' && fg_IsYamlSeparation(pParse[1]))
-		{
 			auto pLineStart = pParse;
-			while (pLineStart > _Context.m_pStartParse && pLineStart[-1] != '\n' && pLineStart[-1] != '\r')
+			while (!fg_AtYamlLineStart(pLineStart, _Context.m_pStartParse))
 				--pLineStart;
 
-			auto nCurrentIndent = umint(pParse - pLineStart);
-			auto nSequenceIndent = fg_Min(nCurrentIndent, _Indent + 2);
-
-			if (nCurrentIndent == nSequenceIndent)
-				fg_ParseYamlBlockSequence(o_Value, pParse, _Context, _Anchors, nSequenceIndent);
+			if (*pParse == '-' && fg_IsYamlSeparation(pParse[1]))
+				fg_ParseYamlBlockSequence(o_Value, pParse, _Context, _Anchors, umint(pParse - pLineStart), true);
 			else
-			{
-				o_Value.f_SetType(EJsonType_Array);
-
-				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-					o_Value.f_Yaml().f_SetNodeStyle(EYamlNodeStyle_Block);
-
-				CMetadataString PendingLeadingComment;
-				while (*pParse)
-				{
-					auto pLine = pParse;
-					while (*pLine == ' ' || *pLine == '\t')
-						++pLine;
-
-					if (pLine[0] != '-' || !fg_IsYamlSeparation(pLine[1]))
-						break;
-
-					pParse = pLine + 1;
-					auto &Child = o_Value.f_Insert();
-					fg_ParseYamlInlineOrNestedBlockValue(Child, pParse, _Context, _Anchors, nSequenceIndent);
-
-					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-					{
-						if (!PendingLeadingComment.f_IsEmpty())
-							Child.f_Yaml().f_SetLeadingComment(PendingLeadingComment + Child.f_Yaml().f_LeadingComment());
-					}
-
-					fg_SkipYamlBlockBlankLines(pParse, _Context, PendingLeadingComment, nSequenceIndent);
-
-					if (!*pParse || fg_GetYamlLineIndent(pParse, _Context) != nSequenceIndent)
-						break;
-				}
-			}
-			fg_ApplyYamlTag(o_Value, TagResolved, {});
-
-			fApplyMetadata();
+				fg_ParseYamlBlockMapping(o_Value, pParse, _Context, _Anchors, umint(pParse - pLineStart), true);
 
 			return;
 		}
 
-		if (*pParse == '\'' && !fg_YamlQuotedScalarStartsCompactMapping(pParse, '\''))
+		TCYamlNodeProperties<tf_CValue, tf_CParseContext> Properties;
+		if (*pParse == '!' || *pParse == '&')
+			Properties.f_Parse(pParse, _Context, _Anchors);
+
+		if (!*pParse || *pParse == '\r' || *pParse == '\n' || *pParse == '#')
 		{
-			NStr::CStr String;
-			fg_ParseYamlSingleQuotedScalar(String, pParse, _Context);
-
-			NStr::CStr RawScalar = String;
-			o_Value = fg_Move(String);
-			fg_ApplyYamlTag(o_Value, TagResolved, RawScalar);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-				o_Value.f_Yaml().f_SetScalarStyle(EYamlScalarStyle_SingleQuoted);
-
-			fApplyMetadata();
-
-			CMetadataString LineComment;
-			fg_ConsumeYamlLineEnd(pParse, _Context, LineComment);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+			if (fg_ParseYamlBlockValueAfterLineBreak(o_Value, pParse, _Context, _Anchors, Properties, _Indent, ContentParentIndent, _ValueKind))
 			{
-				if (!LineComment.f_IsEmpty())
-					fg_SetYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(LineComment));
-			}
+				Properties.f_Apply(o_Value, _Context, _Anchors, !bRoot);
 
-			return;
-		}
-
-		if (*pParse == '"' && !fg_YamlQuotedScalarStartsCompactMapping(pParse, '"'))
-		{
-			NStr::CStr String;
-			fg_ParseYamlDoubleQuotedScalar(String, pParse, _Context);
-
-			NStr::CStr RawScalar = String;
-			o_Value = fg_Move(String);
-			fg_ApplyYamlTag(o_Value, TagResolved, RawScalar);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-				o_Value.f_Yaml().f_SetScalarStyle(EYamlScalarStyle_DoubleQuoted);
-
-			fApplyMetadata();
-
-			CMetadataString LineComment;
-			fg_ConsumeYamlLineEnd(pParse, _Context, LineComment);
-
-			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			{
-				if (!LineComment.f_IsEmpty())
-					fg_SetYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(LineComment));
-			}
-
-			return;
-		}
-
-		tf_CValue *pLastField = nullptr;
-		auto fParseCompactMappingEntry = [&](auto &&_LeadingComment) -> bool
-			{
-				auto pKeyStart = pParse;
-				if (_bMappingValue ? !fg_YamlSameLineValueIsCompactMapping(pParse) : !fg_YamlLineHasMappingIndicator(pParse))
-					return false;
-
-				NStr::CStr Key;
-				NStr::CStr KeyAnchorName;
-				NStr::CStr KeyAliasName;
-				NStr::CStr KeyTagHandle;
-				NStr::CStr KeyTagSuffix;
-				NStr::CStr KeyTagResolved;
-				EYamlScalarStyle KeyScalarStyle = EYamlScalarStyle_Plain;
-				bool bQuotedKey = false;
-
-				while (*pParse == '!' || *pParse == '&')
-				{
-					if (*pParse == '!')
-						fg_ParseYamlTag(pParse, _Context, KeyTagHandle, KeyTagSuffix, KeyTagResolved);
-					else
-					{
-						++pParse;
-						KeyAnchorName = fg_ParseYamlName(pParse, _Context);
-					}
-
-					while (*pParse == ' ' || *pParse == '\t')
-						++pParse;
-				}
-
-				if (*pParse == '\'')
-				{
-					bQuotedKey = true;
-					KeyScalarStyle = EYamlScalarStyle_SingleQuoted;
-
-					fg_ParseYamlSingleQuotedScalar(Key, pParse, _Context);
-				}
-				else if (*pParse == '"')
-				{
-					bQuotedKey = true;
-					KeyScalarStyle = EYamlScalarStyle_DoubleQuoted;
-
-					fg_ParseYamlDoubleQuotedScalar(Key, pParse, _Context);
-				}
-				else if (*pParse == '*')
-				{
-					if (!KeyAnchorName.f_IsEmpty() || !KeyTagResolved.f_IsEmpty())
-						fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pKeyStart);
-
-					++pParse;
-					KeyAliasName = fg_ParseYamlName(pParse, _Context);
-
-					auto *pAnchor = fg_FindAnchor(_Anchors, KeyAliasName);
-					if (!pAnchor || !pAnchor->m_Value.f_IsString())
-						fg_ThrowYamlParseError(_Context, "YAML mapping key alias must resolve to a string", pKeyStart);
-
-					Key = pAnchor->m_Value.f_String();
-					bQuotedKey = true;
-				}
-				else
-				{
-					auto pKeyTextStart = pParse;
-					while (*pParse && *pParse != '\r' && *pParse != '\n' && !(*pParse == ':' && fg_IsYamlSeparation(pParse[1])))
-						++pParse;
-
-					if (pParse != pKeyTextStart && fg_IsYamlIndicatorBeforePlainScalar(pKeyTextStart, false))
-						fg_ThrowYamlParseError(_Context, "This indicator cannot start a YAML plain scalar", pKeyTextStart);
-
-					Key = fg_MakeYamlTrimmedString(pKeyTextStart, pParse);
-				}
-
-				while (*pParse == ' ' || *pParse == '\t')
-					++pParse;
-
-				if (*pParse != ':' || !fg_IsYamlSeparation(pParse[1]))
-					return false;
-
-				if (!KeyTagResolved.f_IsEmpty())
-				{
-					tf_CValue KeyValue;
-					KeyValue = Key;
-
-					fg_ApplyYamlTag(KeyValue, KeyTagResolved, Key);
-
-					if (!KeyValue.f_IsString())
-						fg_ThrowYamlParseError(_Context, "YAML mapping key must be a string", pKeyStart);
-
-					Key = KeyValue.f_String();
-					bQuotedKey = true;
-				}
-
-				if (!KeyAnchorName.f_IsEmpty())
-				{
-					auto &Anchor = fg_AddAnchor(_Anchors, KeyAnchorName);
-					Anchor.m_Value = Key;
-					Anchor.m_bOpen = false;
-				}
-
-				fg_ValidateYamlMappingKeyString<tf_CValue>(Key, bQuotedKey, _Context, pKeyStart);
-
-				if (!o_Value.f_IsObject())
-				{
-					o_Value.f_SetType(EJsonType_Object);
-
-					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-						o_Value.f_Yaml().f_SetNodeStyle(EYamlNodeStyle_Block);
-				}
-
-				if constexpr (!tf_CParseContext::mc_bAllowDuplicateKeys)
-				{
-					if (o_Value.f_Object().f_GetMember(Key))
-						fg_ThrowYamlParseError(_Context, "Duplicate YAML mapping key", pKeyStart);
-				}
-
-				auto &Entry = o_Value.f_Object().f_CreateMemberEntry(Key);
-				pLastField = &Entry.f_Value();
-				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-				{
-					if (!_LeadingComment.f_IsEmpty())
-						Entry.f_KeyYaml().f_SetLeadingComment(fg_TempCopy(_LeadingComment));
-
-					if (!KeyAnchorName.f_IsEmpty())
-						Entry.f_KeyYaml().f_SetAnchor(fg_Move(KeyAnchorName));
-
-					if (!KeyAliasName.f_IsEmpty())
-						Entry.f_KeyYaml().f_SetAlias(fg_Move(KeyAliasName));
-
-					if (!KeyTagHandle.f_IsEmpty() || !KeyTagResolved.f_IsEmpty())
-						Entry.f_KeyYaml().f_SetTag(fg_Move(KeyTagHandle), fg_Move(KeyTagSuffix), fg_Move(KeyTagResolved));
-
-					Entry.f_KeyYaml().f_SetScalarStyle(KeyScalarStyle);
-				}
-
-				++pParse;
-
-				fg_ParseYamlInlineOrNestedBlockValue(Entry.f_Value(), pParse, _Context, _Anchors, _Indent + 2, true);
-
-				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-				{
-					if (!_LeadingComment.f_IsEmpty() && Entry.f_Value().f_Yaml().f_LeadingComment().f_IsEmpty())
-						Entry.f_Value().f_Yaml().f_SetLeadingComment(fg_Move(_LeadingComment));
-				}
-
-				return true;
-			}
-		;
-
-		auto fParseRemainingCompactMappingEntries = [&]
-			{
-				while (*pParse)
-				{
-					CMetadataString LeadingComment;
-					fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent + 2);
-
-					auto nIndent = fg_GetYamlLineIndent(pParse, _Context);
-					auto pLine = pParse + nIndent;
-					if (nIndent != _Indent + 2 || (pLine[0] == '-' && fg_IsYamlSeparation(pLine[1])))
-					{
-						if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-						{
-							if (!LeadingComment.f_IsEmpty())
-								fg_SetYamlValueTrailingComment<tf_CValue, tf_CParseContext>(*pLastField, fg_YamlCommentAtNodeIndent(LeadingComment));
-						}
-
-						break;
-					}
-
-					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-					{
-						if (!LeadingComment.f_IsEmpty() && fg_IsYamlSequence(*pLastField))
-							LeadingComment = fg_YamlCommentAtNodeIndent(LeadingComment);
-					}
-
-					pParse = pLine;
-
-					if (!fParseCompactMappingEntry(fg_Move(LeadingComment)))
-						break;
-				}
-
-				fApplyMetadata();
-			}
-		;
-
-		// For a plain mapping value, look for a nested mapping during the scalar scan to avoid scanning ordinary values twice.
-		if ((!_bMappingValue || *pParse == '\'' || *pParse == '"') && fParseCompactMappingEntry(CMetadataString{}))
-		{
-			fParseRemainingCompactMappingEntries();
-			return;
-		}
-
-		if (fg_IsYamlIndicatorBeforePlainScalar(pParse, _Context.m_nFlowDepth > 0))
-			fg_ThrowYamlParseError(_Context, "This indicator cannot start a YAML plain scalar", pParse);
-
-		auto pTokenStart = pParse;
-		auto fScanPlainLine = [&](bool _bFindMappingIndicator) -> bool
-			{
-				while (true)
-				{
-					while (!gc_YamlBlockValueStops.m_rContains[*pParse])
-						++pParse;
-
-					auto Character = *pParse;
-					if (!Character || Character == '\r' || Character == '\n')
-						break;
-
-					if (Character == '#')
-					{
-						if (pParse == pTokenStart || pParse[-1] == ' ' || pParse[-1] == '\t')
-							break;
-
-						_bFindMappingIndicator = false;
-					}
-					else if (_bFindMappingIndicator)
-					{
-						if (Character == '\'' || Character == '"')
-							_bFindMappingIndicator = false;
-						else if (Character == ':' && fg_IsYamlSeparation(pParse[1]))
-							return true;
-					}
-
-					++pParse;
-				}
-
-				return false;
-			}
-		;
-
-		if (fScanPlainLine(_bMappingValue))
-		{
-			pParse = pTokenStart;
-			if (fParseCompactMappingEntry(CMetadataString{}))
-			{
-				fParseRemainingCompactMappingEntries();
 				return;
 			}
-
-			pParse = pTokenStart;
-			fScanPlainLine(false);
 		}
 
-		auto TokenRange = fg_MakeYamlTrimmedStringPtr(pTokenStart, pParse);
-		NStr::CStr Token;
-		bool bHasTokenString = false;
+		_Context.m_ContentParentIndent = ContentParentIndent;
 
-		while (*pParse == '\r' || *pParse == '\n')
+		TCConditional<c_bRecordMetadata, NStr::CStr, CEmpty> LineComment;
+		if (*pParse == '|' || *pParse == '>')
 		{
-			auto pNext = pParse;
-			umint nNextIndent = 0;
-			umint nEmptyLines = fg_SkipYamlLineBreakAndEmptyLines(pNext, nNextIndent);
+			if constexpr (!tf_CParseContext::mc_bAllowBlockStyle)
+				fg_ThrowYamlParseError(_Context, "Block-style YAML is not allowed in this context", pParse);
 
-			if (pNext[nNextIndent] == '\t')
-				fg_ThrowYamlParseError(_Context, "Unexpected tab in leading white space", pNext + nNextIndent);
-			if (!*pNext || smint(nNextIndent) <= ContentParentIndent || fg_AtYamlDocumentMarker(pNext, _Context.m_pStartParse))
-				break;
+			auto pStart = pParse;
+			bool bFolded = *pParse == '>';
+			uch8 ChompIndicator = 0;
+			smint BlockIndentHint = -1;
+			auto Text = fg_ParseYamlBlockScalar(pParse, _Context, ContentParentIndent, bFolded, ChompIndicator, BlockIndentHint, LineComment);
 
-			// Leave the comment for the enclosing node.
-			if (pNext[nNextIndent] == '#')
-				break;
+			auto Style = bFolded ? EYamlScalarStyle_Folded : EYamlScalarStyle_Literal;
+			bool bMappingKey = fg_IsYamlKeyNode(_Context, pParse);
+			fg_SetYamlScalar(o_Value, fg_Move(Text), Style, Properties.m_TagResolved, _Context, pStart, bMappingKey);
 
-			pParse = pNext + nNextIndent;
+			if (bMappingKey)
+				Properties.f_CloseKeyAnchor(o_Value, Style, _Context, _Anchors);
 
-			if (!bHasTokenString)
+			if constexpr (c_bRecordMetadata)
 			{
-				Token = TokenRange;
-				bHasTokenString = true;
+				o_Value.f_Yaml().f_SetChompIndicator(ChompIndicator);
+				o_Value.f_Yaml().f_SetBlockIndentHint(BlockIndentHint);
 			}
-
-			auto pContinuationStart = pParse;
-			while (*pParse && *pParse != '\r' && *pParse != '\n')
+		}
+		else
+		{
+			auto pStart = pParse;
+			if (*pParse == '*')
+				fg_ParseYamlAliasNode(o_Value, pParse, _Context, _Anchors);
+			else if (!fg_ParseYamlFlowOrQuotedContent(o_Value, pParse, _Context, _Anchors, Properties))
 			{
-				if (*pParse == '#' && (pParse == pContinuationStart || pParse[-1] == ' ' || pParse[-1] == '\t'))
-					break;
+				fg_ParseYamlBlockPlainScalar(o_Value, pParse, _Context, Properties.m_TagResolved, ContentParentIndent);
 
-				if (*pParse == ':' && fg_IsYamlSeparation(pParse[1]))
-					fg_ThrowYamlParseError(_Context, "Quote the YAML scalar to include a mapping separator", pParse);
+				if (fg_IsYamlKeyNode(_Context, pParse))
+					Properties.f_CloseKeyAnchor(o_Value, EYamlScalarStyle_Plain, _Context, _Anchors);
 
-				++pParse;
-			}
-
-			auto Continuation = fg_MakeYamlTrimmedStringPtr(pContinuationStart, pParse);
-
-			if (!Continuation.f_IsEmpty())
-			{
-				if (!Token.f_IsEmpty())
+				if constexpr (c_bRecordMetadata)
 				{
-					NStr::CStr::CAppender Appender(Token);
-					if (nEmptyLines == 0)
-						Appender += ' ';
-
-					for (umint iEmptyLine = 0; iEmptyLine < nEmptyLines; ++iEmptyLine)
-						Appender += '\n';
-
-					Appender += Continuation;
+					while (pParse > pStart && (pParse[-1] == ' ' || pParse[-1] == '\t'))
+						--pParse;
 				}
-				else
-					Token = fg_Move(Continuation);
 			}
-		}
+			else if (*pStart == '[' || *pStart == '{')
+			{
+				auto pAfterCollection = pParse;
+				while (*pAfterCollection == ' ' || *pAfterCollection == '\t')
+					++pAfterCollection;
 
-		if (!TagResolved.f_IsEmpty())
-		{
-			if (!bHasTokenString)
-				Token = TokenRange;
-			o_Value = Token;
-		}
-		else if (bHasTokenString)
-			fg_SetYamlPlainScalar(o_Value, Token);
-		else
-			fg_SetYamlPlainScalar(o_Value, TokenRange);
+				if (*pAfterCollection == ':' && fg_IsYamlSeparation(pAfterCollection[1]))
+					fg_ThrowYamlParseError(_Context, "complex YAML keys not supported", pStart);
+			}
 
-		if (!TagResolved.f_IsEmpty())
-			fg_ApplyYamlTag(o_Value, TagResolved, Token);
-
-		if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-			o_Value.f_Yaml().f_SetScalarStyle(EYamlScalarStyle_Plain);
-
-		fApplyMetadata();
-
-		if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
-		{
-			while (pParse > pTokenStart && (pParse[-1] == ' ' || pParse[-1] == '\t'))
-				--pParse;
-
-			CMetadataString LineComment;
 			fg_ConsumeYamlLineEnd(pParse, _Context, LineComment);
-			if (!LineComment.f_IsEmpty())
-				fg_SetYamlValueLineComment<tf_CValue, tf_CParseContext>(o_Value, fg_Move(LineComment));
 		}
-		else
-			fg_ConsumeYamlLineEnd(pParse, _Context);
+
+		if constexpr (c_bRecordMetadata)
+		{
+			if (!LineComment.f_IsEmpty())
+				o_Value.f_Yaml().f_SetLineComment(fg_Move(LineComment));
+		}
+
+		Properties.f_Apply(o_Value, _Context, _Anchors, !bRoot);
 	}
 
+	// For a compact collection, o_pParse already points at the first entry on the same line as the enclosing indicator.
 	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_ParseYamlBlockSequence(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors, umint _Indent)
+	void fg_ParseYamlBlockSequence(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors, umint _Indent, bool _bCompact)
 	{
 		using CMetadataString = TCConditional<tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata, NStr::CStr, CEmpty>;
 
@@ -1445,7 +1102,7 @@ namespace NMib::NEncoding::NYaml
 		;
 
 		o_Value.f_SetType(EJsonType_Array);
-		++_Context.m_ObjectArrayParseDepth;
+		fg_EnterYamlCollection(_Context, o_pParse);
 		auto DepthCleanup = g_OnScopeExit / [&]
 			{
 				--_Context.m_ObjectArrayParseDepth;
@@ -1456,12 +1113,29 @@ namespace NMib::NEncoding::NYaml
 			o_Value.f_Yaml().f_SetNodeStyle(EYamlNodeStyle_Block);
 
 		tf_CValue *pLastChild = nullptr;
+		if (_bCompact)
+		{
+			++pParse;
+			pLastChild = &o_Value.f_Insert();
+			fg_ParseYamlValueWithHooks
+				(
+					*pLastChild
+					, pParse
+					, _Context
+					, [&] inline_always_lambda
+					{
+						fg_ParseYamlInlineOrNestedBlockValue(*pLastChild, pParse, _Context, _Anchors, _Indent);
+					}
+				)
+			;
+		}
+
 		while (*pParse)
 		{
 			CMetadataString LeadingComment;
 			CMetadataString TrailingCommentBeforeBlank;
 
-			auto pLeading = fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent, TrailingCommentBeforeBlank);
+			auto pLeading = fg_SkipYamlBlockEntryBlankLines(pParse, _Context, LeadingComment, _Indent, TrailingCommentBeforeBlank);
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 			{
@@ -1509,7 +1183,17 @@ namespace NMib::NEncoding::NYaml
 			auto &Child = o_Value.f_Insert();
 			pLastChild = &Child;
 
-			fg_ParseYamlInlineOrNestedBlockValue(Child, pParse, _Context, _Anchors, _Indent);
+			fg_ParseYamlValueWithHooks
+				(
+					Child
+					, pParse
+					, _Context
+					, [&] inline_always_lambda
+					{
+						fg_ParseYamlInlineOrNestedBlockValue(Child, pParse, _Context, _Anchors, _Indent);
+					}
+				)
+			;
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 			{
@@ -1519,8 +1203,43 @@ namespace NMib::NEncoding::NYaml
 		}
 	}
 
+	// An explicit key can span lines or use a block scalar, so parse it as a node before checking its type.
+	template <typename tf_CValue, typename tf_CParseContext, typename tf_CComment>
+	inline_never auto fg_ParseYamlExplicitKey
+		(
+			CYamlMappingKey &o_Key
+			, uch8 const * &o_pParse
+			, tf_CParseContext &_Context
+			, TCYamlAnchors<tf_CValue> &_Anchors
+			, umint _Indent
+			, tf_CComment &o_LeadingComment
+			, tf_CComment &o_LineComment
+		)
+		-> void
+	{
+		auto pKeyStart = o_pParse;
+		while (*pKeyStart == ' ' || *pKeyStart == '\t')
+			++pKeyStart;
+
+		if (*pKeyStart == '[' || *pKeyStart == '{' || (*pKeyStart == '-' && fg_IsYamlSeparation(pKeyStart[1])))
+			fg_ThrowYamlParseError(_Context, "complex YAML keys not supported", pKeyStart);
+
+		tf_CValue Node;
+		_Context.m_bInMappingKey = true;
+		fg_ParseYamlInlineOrNestedBlockValue(Node, o_pParse, _Context, _Anchors, _Indent, EYamlBlockValue::mc_ExplicitValue);
+		_Context.m_bInMappingKey = false;
+
+		if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+		{
+			o_LineComment = Node.f_Yaml().f_LineComment();
+			o_LeadingComment += Node.f_Yaml().f_LeadingComment();
+		}
+
+		fg_SetYamlKeyFromNode(o_Key, fg_Move(Node), _Context, pKeyStart);
+	}
+
 	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_ParseYamlBlockMapping(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors, umint _Indent)
+	void fg_ParseYamlBlockMapping(tf_CValue &o_Value, uch8 const * &o_pParse, tf_CParseContext &_Context, TCYamlAnchors<tf_CValue> &_Anchors, umint _Indent, bool _bCompact)
 	{
 		using CMetadataString = TCConditional<tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata, NStr::CStr, CEmpty>;
 
@@ -1533,7 +1252,7 @@ namespace NMib::NEncoding::NYaml
 
 		o_Value.f_SetType(EJsonType_Object);
 
-		++_Context.m_ObjectArrayParseDepth;
+		fg_EnterYamlCollection(_Context, o_pParse);
 		auto DepthCleanup = g_OnScopeExit / [&]
 			{
 				--_Context.m_ObjectArrayParseDepth;
@@ -1544,12 +1263,14 @@ namespace NMib::NEncoding::NYaml
 			o_Value.f_Yaml().f_SetNodeStyle(EYamlNodeStyle_Block);
 
 		tf_CValue *pLastValue = nullptr;
+		bool bAtCompactEntry = _bCompact;
 		while (*pParse)
 		{
 			CMetadataString LeadingComment;
 			CMetadataString TrailingCommentBeforeBlank;
 
-			fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent, TrailingCommentBeforeBlank);
+			if (!bAtCompactEntry)
+				fg_SkipYamlBlockEntryBlankLines(pParse, _Context, LeadingComment, _Indent, TrailingCommentBeforeBlank);
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 			{
@@ -1570,192 +1291,169 @@ namespace NMib::NEncoding::NYaml
 				break;
 			}
 
-			auto nIndent = fg_GetYamlLineIndent(pParse, _Context);
-			if (nIndent != _Indent || fg_AtYamlDocumentMarker(pParse, _Context.m_pStartParse))
+			auto pLine = pParse;
+			if (!bAtCompactEntry)
 			{
-				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+				auto nIndent = fg_GetYamlLineIndent(pParse, _Context);
+				if (nIndent != _Indent || fg_AtYamlDocumentMarker(pParse, _Context.m_pStartParse))
 				{
-					if (pLastValue && !LeadingComment.f_IsEmpty())
-						fg_SetYamlValueTrailingComment<tf_CValue, tf_CParseContext>(*pLastValue, fg_Move(LeadingComment));
+					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+					{
+						if (pLastValue && !LeadingComment.f_IsEmpty())
+						{
+							if (_bCompact)
+								LeadingComment = fg_YamlCommentAtNodeIndent(LeadingComment);
+
+							fg_SetYamlValueTrailingComment<tf_CValue, tf_CParseContext>(*pLastValue, fg_Move(LeadingComment));
+						}
+					}
+
+					break;
 				}
 
-				break;
+				pLine += nIndent;
 			}
 
-			auto pLine = pParse + nIndent;
-			bool bExplicitKey = false;
-			if (*pLine == '?' && fg_IsYamlSeparation(pLine[1]))
-			{
-				bExplicitKey = true;
-				++pLine;
-				while (*pLine == ' ' || *pLine == '\t')
-					++pLine;
-			}
+			bool bExplicitKey = *pLine == '?' && fg_IsYamlSeparation(pLine[1]);
 
-			NStr::CStr Key;
 			auto pKeyStart = pLine;
-			NStr::CStr KeyAnchorName;
-			NStr::CStr KeyAliasName;
-			NStr::CStr KeyTagHandle;
-			NStr::CStr KeyTagSuffix;
-			NStr::CStr KeyTagResolved;
-			EYamlScalarStyle KeyScalarStyle = EYamlScalarStyle_Plain;
-			bool bQuotedKey = false;
+			CYamlMappingKey Key;
+			CMetadataString ExplicitKeyLineComment;
 
-			while (*pLine == '!' || *pLine == '&')
+			if (bExplicitKey)
 			{
-				if (*pLine == '!')
-					fg_ParseYamlTag(pLine, _Context, KeyTagHandle, KeyTagSuffix, KeyTagResolved);
-				else
-				{
-					++pLine;
-					KeyAnchorName = fg_ParseYamlName(pLine, _Context);
-				}
-
-				while (*pLine == ' ' || *pLine == '\t')
-					++pLine;
-			}
-
-			if (*pLine == '\'')
-			{
-				bQuotedKey = true;
-				KeyScalarStyle = EYamlScalarStyle_SingleQuoted;
-
-				fg_ParseYamlSingleQuotedScalar(Key, pLine, _Context);
-			}
-			else if (*pLine == '"')
-			{
-				bQuotedKey = true;
-				KeyScalarStyle = EYamlScalarStyle_DoubleQuoted;
-
-				fg_ParseYamlDoubleQuotedScalar(Key, pLine, _Context);
-			}
-			else if (*pLine == '*')
-			{
-				if (!KeyAnchorName.f_IsEmpty() || !KeyTagResolved.f_IsEmpty())
-					fg_ThrowYamlParseError(_Context, "YAML alias node must not specify properties", pKeyStart);
-
 				++pLine;
-				KeyAliasName = fg_ParseYamlName(pLine, _Context);
-
-				auto *pAnchor = fg_FindAnchor(_Anchors, KeyAliasName);
-				if (!pAnchor)
-					fg_ThrowYamlParseError(_Context, "Unknown YAML alias", pKeyStart);
-
-				if (pAnchor->m_bOpen)
-					fg_ThrowYamlParseError(_Context, "cyclic alias not supported", pKeyStart);
-
-				if (!pAnchor->m_Value.f_IsString())
-					fg_ThrowYamlParseError(_Context, "YAML mapping key must be a string", pKeyStart);
-
-				Key = pAnchor->m_Value.f_String();
-				bQuotedKey = true;
+				fg_ParseYamlExplicitKey(Key, pLine, _Context, _Anchors, _Indent, LeadingComment, ExplicitKeyLineComment);
 			}
 			else
 			{
-				if (bExplicitKey && (*pLine == '[' || *pLine == '{' || (*pLine == '-' && fg_IsYamlSeparation(pLine[1]))))
-					fg_ThrowYamlParseError(_Context, "complex YAML keys not supported", pLine);
+				uch8 const *pWhitespaceStart = nullptr;
+				fg_ParseYamlProperties(pLine, _Context, Key.m_AnchorName, Key.m_TagHandle, Key.m_TagSuffix, Key.m_TagResolved, pWhitespaceStart);
 
-				auto pKeyTextStart = pLine;
-				while (true)
+				if (*pLine == '\'')
 				{
-					while (!gc_YamlBlockPlainStops.m_rContains[*pLine])
-						++pLine;
-
-					if (!*pLine || *pLine == '\r' || *pLine == '\n')
-						break;
-
-					if (*pLine == ':' && fg_IsYamlSeparation(pLine[1]))
-						break;
-
-					if (*pLine == '#' && (pLine == pKeyTextStart || pLine[-1] == ' ' || pLine[-1] == '\t'))
-						break;
-
-					++pLine;
+					Key.m_ScalarStyle = EYamlScalarStyle_SingleQuoted;
+					fg_ParseYamlSingleQuotedScalar<EYamlQuotedLines::mc_One>(Key.m_Key, pLine, _Context);
 				}
+				else if (*pLine == '"')
+				{
+					Key.m_ScalarStyle = EYamlScalarStyle_DoubleQuoted;
+					fg_ParseYamlDoubleQuotedScalar<EYamlQuotedLines::mc_One>(Key.m_Key, pLine, _Context);
+				}
+				else if (*pLine == '*')
+					fg_ParseYamlAliasKey(Key, pLine, _Context, _Anchors, pKeyStart);
+				else
+				{
+					if (*pLine == '[' || *pLine == '{')
+						fg_ThrowYamlParseError(_Context, "complex YAML keys not supported", pLine);
 
-				if (*pLine == ':' && pLine != pKeyTextStart && fg_IsYamlIndicatorBeforePlainScalar(pKeyTextStart, false))
-					fg_ThrowYamlParseError(_Context, "This indicator cannot start a YAML plain scalar", pKeyTextStart);
+					auto pKeyTextStart = pLine;
+					while (true)
+					{
+						while (!gc_YamlBlockPlainStops.m_rContains[*pLine])
+							++pLine;
 
-				Key = fg_MakeYamlTrimmedString(pKeyTextStart, pLine);
-			}
+						if (!*pLine || *pLine == '\r' || *pLine == '\n')
+							break;
 
-			while (*pLine == ' ' || *pLine == '\t')
-				++pLine;
+						if (*pLine == ':' && fg_IsYamlSeparation(pLine[1]))
+							break;
 
-			CMetadataString ExplicitKeyLineComment;
-			if (bExplicitKey && (*pLine == '\r' || *pLine == '\n' || *pLine == '#'))
-			{
-				fg_ConsumeYamlLineEnd(pLine, _Context, ExplicitKeyLineComment);
-				fg_SkipYamlBlockBlankLines(pLine, _Context, LeadingComment, _Indent);
+						if (*pLine == '#' && (pLine == pKeyTextStart || pLine[-1] == ' ' || pLine[-1] == '\t'))
+							break;
 
-				if (fg_GetYamlLineIndent(pLine, _Context) != _Indent)
-					break;
+						++pLine;
+					}
 
-				pLine += _Indent;
+					if (*pLine == ':' && pLine != pKeyTextStart && fg_IsYamlIndicatorBeforePlainScalar(pKeyTextStart, false))
+						fg_ThrowYamlParseError(_Context, "This indicator cannot start a YAML plain scalar", pKeyTextStart);
+
+					Key.m_Key = fg_MakeYamlTrimmedString(pKeyTextStart, pLine);
+				}
 
 				while (*pLine == ' ' || *pLine == '\t')
 					++pLine;
 			}
 
-			if (*pLine != ':' || !fg_IsYamlSeparation(pLine[1]))
+			bool bHasValue = true;
+			auto pAfterKey = pLine;
+			if (bExplicitKey)
+			{
+				CMetadataString ValueLeadingComment;
+				fg_SkipYamlBlockBlankLines(pLine, _Context, ValueLeadingComment);
+
+				bHasValue = fg_GetYamlLineIndent(pLine, _Context) == _Indent && pLine[_Indent] == ':' && fg_IsYamlSeparation(pLine[_Indent + 1]);
+				if (bHasValue)
+				{
+					pLine += _Indent;
+
+					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+						LeadingComment += ValueLeadingComment;
+				}
+			}
+			else if (*pLine != ':' || !fg_IsYamlSeparation(pLine[1]))
+			{
+				if (bAtCompactEntry)
+					fg_ThrowYamlParseError(_Context, "Expected ':' after YAML mapping key", pLine);
+
 				break;
-
-			if (!KeyTagResolved.f_IsEmpty())
+			}
+			else
 			{
-				tf_CValue KeyValue;
-				KeyValue = Key;
-
-				fg_ApplyYamlTag(KeyValue, KeyTagResolved, Key);
-
-				if (!KeyValue.f_IsString())
-					fg_ThrowYamlParseError(_Context, "YAML mapping key must be a string", pKeyStart);
-
-				Key = KeyValue.f_String();
-				bQuotedKey = true;
+				fg_CheckYamlImplicitKeyLength(_Context, pKeyStart, pLine);
+				fg_ResolveYamlKey(Key, _Context, _Anchors, pKeyStart);
 			}
 
-			if (!KeyAnchorName.f_IsEmpty())
-			{
-				auto &Anchor = fg_AddAnchor(_Anchors, KeyAnchorName);
-				Anchor.m_Value = Key;
-				Anchor.m_bOpen = false;
-			}
+			bAtCompactEntry = false;
 
-			fg_ValidateYamlMappingKeyString<tf_CValue>(Key, bQuotedKey, _Context, pKeyStart);
-
-			if constexpr (!tf_CParseContext::mc_bAllowDuplicateKeys)
-			{
-				if (o_Value.f_Object().f_GetMember(Key))
-					fg_ThrowYamlParseError(_Context, "Duplicate YAML mapping key", pKeyStart);
-			}
-
-			pParse = pLine + 1;
-			auto &Entry = o_Value.f_Object().f_CreateMemberEntry(Key);
+			pParse = bHasValue ? pLine + 1 : pAfterKey;
+			auto &Entry = fg_CreateYamlMember(o_Value, fg_Move(Key), _Context, pKeyStart);
 			pLastValue = &Entry.f_Value();
 
 			if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 			{
-				if (!KeyAnchorName.f_IsEmpty())
-					Entry.f_KeyYaml().f_SetAnchor(fg_Move(KeyAnchorName));
-
-				if (!KeyAliasName.f_IsEmpty())
-					Entry.f_KeyYaml().f_SetAlias(fg_Move(KeyAliasName));
-
-				if (!KeyTagHandle.f_IsEmpty() || !KeyTagResolved.f_IsEmpty())
-					Entry.f_KeyYaml().f_SetTag(fg_Move(KeyTagHandle), fg_Move(KeyTagSuffix), fg_Move(KeyTagResolved));
-
-				Entry.f_KeyYaml().f_SetScalarStyle(KeyScalarStyle);
-
 				if (!ExplicitKeyLineComment.f_IsEmpty())
 					Entry.f_KeyYaml().f_SetLineComment(fg_Move(ExplicitKeyLineComment));
 
 				if (!LeadingComment.f_IsEmpty())
-				{
 					fg_SetYamlKeyLeadingComment<decltype(Entry), tf_CParseContext>(Entry, fg_TempCopy(LeadingComment));
-					fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(Entry.f_Value(), fg_Move(LeadingComment));
-				}
 			}
+
+			auto fShareLeadingComment = [&]
+				{
+					if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
+					{
+						if (!Entry.f_Value().f_Yaml().f_LeadingComment().f_IsEmpty())
+							fg_SeparateYamlValueComment(Entry);
+						else if (!LeadingComment.f_IsEmpty())
+							fg_SetYamlValueLeadingComment<tf_CValue, tf_CParseContext>(Entry.f_Value(), fg_Move(LeadingComment));
+					}
+				}
+			;
+
+			if (!bHasValue)
+			{
+				fg_SetYamlMissingValue(Entry.f_Value(), pParse, _Context);
+				fShareLeadingComment();
+				continue;
+			}
+
+			auto ValueKind = bExplicitKey ? EYamlBlockValue::mc_ExplicitValue : EYamlBlockValue::mc_ImplicitValue;
+			auto fParseInline = [&] inline_always_lambda
+				{
+					fg_ParseYamlValueWithHooks
+						(
+							Entry.f_Value()
+							, pParse
+							, _Context
+							, [&] inline_always_lambda
+							{
+								fg_ParseYamlInlineOrNestedBlockValue(Entry.f_Value(), pParse, _Context, _Anchors, _Indent, ValueKind);
+							}
+						)
+					;
+				}
+			;
 
 			auto pCommentStart = pParse;
 			while (*pParse == ' ' || *pParse == '\t')
@@ -1775,37 +1473,67 @@ namespace NMib::NEncoding::NYaml
 				}
 
 				CMetadataString LeadingComment;
-				fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent + 2);
+				auto pValue = pParse;
+				fg_SkipYamlBlockBlankLines(pValue, _Context, LeadingComment);
 
-				auto nValueIndent = *pParse ? fg_GetYamlLineIndent(pParse, _Context) : 0;
+				umint nValueIndent = 0;
+				while (pValue[nValueIndent] == ' ')
+					++nValueIndent;
 
 				// A mapping value may be a block sequence at the same indentation as its key.
-				bool bSameIndentSequence = *pParse && nValueIndent == _Indent && pParse[nValueIndent] == '-' && fg_IsYamlSeparation(pParse[nValueIndent + 1]);
+				bool bSameIndentSequence = *pValue && nValueIndent == _Indent && pValue[nValueIndent] == '-' && fg_IsYamlSeparation(pValue[nValueIndent + 1]);
 
-				if (!*pParse || (nValueIndent <= _Indent && !bSameIndentSequence))
-					Entry.f_Value() = nullptr;
+				if (!*pValue || (nValueIndent <= _Indent && !bSameIndentSequence))
+				{
+					fg_SetYamlMissingValue(Entry.f_Value(), pParse, _Context);
+
+					// The two extra spaces are required for leading comments here. Less-indented comments can still trail the missing value.
+					LeadingComment = {};
+					fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent + 2);
+				}
+				else if (auto pContent = pValue + nValueIndent; fg_SkipYamlTabsAfterIndent(pContent, _Context))
+				{
+					pParse = pContent;
+					fParseInline();
+				}
 				else
-					fg_ParseYamlBlockNode(Entry.f_Value(), pParse, _Context, _Anchors, nValueIndent, _Indent);
+				{
+					pParse = pValue;
+					fg_ParseYamlValueWithHooks
+						(
+							Entry.f_Value()
+							, pParse
+							, _Context
+							, [&] inline_always_lambda
+							{
+								fg_ParseYamlBlockNode(Entry.f_Value(), pParse, _Context, _Anchors, _Indent, true, ValueKind);
+							}
+						)
+					;
+				}
 
 				if constexpr (tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata)
 					fg_AttachYamlLeadingCommentToFirstChildOrValue<tf_CValue, tf_CParseContext>(Entry.f_Value(), fg_Move(LeadingComment));
 			}
 			else
-				fg_ParseYamlInlineOrNestedBlockValue(Entry.f_Value(), pParse, _Context, _Anchors, _Indent, true);
+				fParseInline();
+
+			fShareLeadingComment();
 		}
 	}
 
 	template <typename tf_CValue, typename tf_CParseContext>
-	void fg_ParseYamlBlockNode
+	auto fg_ParseYamlBlockNode
 		(
 			tf_CValue &o_Value
 			, uch8 const * &o_pParse
 			, tf_CParseContext &_Context
 			, TCYamlAnchors<tf_CValue> &_Anchors
-			, umint _Indent
 			, umint _ParentIndent
 			, bool _bStandaloneNode
+			, EYamlBlockValue _ValueKind
 		)
+		-> void
 	{
 		using CMetadataString = TCConditional<tf_CValue::mc_bPreserveYamlMetadata && tf_CParseContext::mc_bRecordYamlMetadata, NStr::CStr, CEmpty>;
 
@@ -1820,18 +1548,9 @@ namespace NMib::NEncoding::NYaml
 			fg_ThrowYamlParseError(_Context, "Block-style YAML is not allowed in this context", pParse);
 
 		CMetadataString LeadingComment;
-		auto pBeforeLeadingComments = pParse;
-		fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment, _Indent);
+		fg_SkipYamlBlockBlankLines(pParse, _Context, LeadingComment);
 
 		auto nIndent = fg_GetYamlLineIndent(pParse, _Context);
-		if (nIndent < _Indent)
-		{
-			if (!_bStandaloneNode || pBeforeLeadingComments != pParse)
-				_Indent = nIndent;
-			else
-				fg_ThrowYamlParseError(_Context, "Expected indented YAML block node", pParse);
-		}
-
 		auto pLine = pParse + nIndent;
 		if (pLine[0] == '-' && (pLine[1] == ' ' || pLine[1] == '\t' || pLine[1] == '\r' || pLine[1] == '\n' || pLine[1] == 0))
 			fg_ParseYamlBlockSequence(o_Value, pParse, _Context, _Anchors, nIndent);
@@ -1846,7 +1565,7 @@ namespace NMib::NEncoding::NYaml
 		{
 			pParse = pLine;
 
-			fg_ParseYamlInlineOrNestedBlockValue(o_Value, pParse, _Context, _Anchors, _ParentIndent);
+			fg_ParseYamlInlineOrNestedBlockValue(o_Value, pParse, _Context, _Anchors, _ParentIndent, _ValueKind);
 
 			if constexpr
 			(

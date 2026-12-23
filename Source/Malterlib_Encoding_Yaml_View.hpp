@@ -141,7 +141,7 @@ namespace NMib::NEncoding
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_Anchor() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_AnchorName;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_AnchorName;
 	}
 
 	template <typename t_CValueBase>
@@ -164,49 +164,49 @@ namespace NMib::NEncoding
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_Alias() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_AliasName;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_AliasName;
 	}
 
 	template <typename t_CValueBase>
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_TagHandle() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_TagHandle;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_TagHandle;
 	}
 
 	template <typename t_CValueBase>
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_TagSuffix() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_TagSuffix;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_TagSuffix;
 	}
 
 	template <typename t_CValueBase>
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_TagResolved() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_TagResolved;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_TagResolved;
 	}
 
 	template <typename t_CValueBase>
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_LeadingComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_LeadingComment;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_LeadingComment;
 	}
 
 	template <typename t_CValueBase>
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_LineComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_LineComment;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_LineComment;
 	}
 
 	template <typename t_CValueBase>
 	NStr::CStr const &TCYamlView<t_CValueBase>::f_TrailingComment() const
 		requires (t_CValueBase::mc_bPreserveYamlMetadata)
 	{
-		return mp_Value.mp_ValueYamlMetadata.f_StringMetadata().m_TrailingComment;
+		return fg_Const(mp_Value.mp_ValueYamlMetadata).f_StringMetadata().m_TrailingComment;
 	}
 
 	template <typename t_CValueBase>
@@ -522,7 +522,7 @@ namespace NMib::NEncoding
 	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_Anchor() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
-		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_AnchorName;
+		return fg_Const(mp_Entry.mp_KeyYamlMetadata).f_StringMetadata().m_AnchorName;
 	}
 
 	template <typename t_CObjectEntry>
@@ -545,42 +545,42 @@ namespace NMib::NEncoding
 	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_Alias() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
-		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_AliasName;
+		return fg_Const(mp_Entry.mp_KeyYamlMetadata).f_StringMetadata().m_AliasName;
 	}
 
 	template <typename t_CObjectEntry>
 	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_TagHandle() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
-		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_TagHandle;
+		return fg_Const(mp_Entry.mp_KeyYamlMetadata).f_StringMetadata().m_TagHandle;
 	}
 
 	template <typename t_CObjectEntry>
 	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_TagSuffix() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
-		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_TagSuffix;
+		return fg_Const(mp_Entry.mp_KeyYamlMetadata).f_StringMetadata().m_TagSuffix;
 	}
 
 	template <typename t_CObjectEntry>
 	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_TagResolved() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
-		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_TagResolved;
+		return fg_Const(mp_Entry.mp_KeyYamlMetadata).f_StringMetadata().m_TagResolved;
 	}
 
 	template <typename t_CObjectEntry>
 	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_LeadingComment() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
-		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_LeadingComment;
+		return fg_Const(mp_Entry.mp_KeyYamlMetadata).f_StringMetadata().m_LeadingComment;
 	}
 
 	template <typename t_CObjectEntry>
 	NStr::CStr const &TCYamlKeyView<t_CObjectEntry>::f_LineComment() const
 		requires (t_CObjectEntry::mc_bPreserveYamlMetadata)
 	{
-		return mp_Entry.mp_KeyYamlMetadata.f_StringMetadata().m_LineComment;
+		return fg_Const(mp_Entry.mp_KeyYamlMetadata).f_StringMetadata().m_LineComment;
 	}
 
 	template <typename t_CObjectEntry>

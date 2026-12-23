@@ -166,14 +166,16 @@ Utilities for converting various types to JSON representation.
 
 ## External Dependencies
 
-The module integrates with several external JSON libraries for comparison and testing:
+mib always includes the official YAML test suite in `External/yaml-test-suite`. The Encoding test build embeds the
+cases through ExeFS so the executable can run without a checkout of the suite.
+
+Enable `MalterlibEnableThirdPartyComparisonTests` to include the following dependencies for JSON comparisons.
+
 - **rapidjson** - Tencent's RapidJSON library
 - **nlohmann/json** - Popular modern C++ JSON library
 - **daw_json_link** - High-performance JSON library
 - **header_libraries** - Supporting header libraries
 - **utf_range** - UTF string range utilities
-
-These are only included when `MalterlibEnableThirdPartyComparisonTests` is enabled.
 
 ## Code Patterns and Conventions
 
@@ -331,7 +333,14 @@ NStr::CStr ColoredJson = Json.f_ToStringColored(EAnsiEncodingFlag_AllFeatures);
   bits, also inside EJSON's extended types, so a `$date` accepts Unix milliseconds up to the largest `uint64`, and
   `mc_bOutOfRangeIntegersAsFloat` turns the integers that are still out of range into the nearest `fp64`. Integers that
   round to infinity are still an error, unless the dialect allows infinity (JSON5 or
-  `EJsonDialectFlag_AllowInvalidFloat`)
+  `EJsonDialectFlag_AllowInvalidFloat`).
+- For YAML, derive a context from the one your `fs_FromStringYaml*` overload uses in `Malterlib_Encoding_Yaml.hpp`.
+  For example, use `NYaml::CRecordingParseContext` to keep metadata when reading `CJsonOrderedYaml` with
+  `fs_FromStringYaml`. Pass the derived type to `fs_FromStringYaml<YourContext>`.
+  Both integer options apply to plain values and explicit `!!int` scalars in decimal, hexadecimal (`0x1F`) and octal
+  (`0o17`). If both options are enabled, `mc_bUnsignedIntegersAsSigned` takes precedence for values that fit in
+  `uint64`. With `mc_bOutOfRangeIntegersAsFloat`, conversion to `fp64` can produce positive or negative infinity.
+  Untagged hexadecimal and octal mapping keys keep their original spelling as strings.
 - Binary streams support Base64 encoding transparently
 - Thread safety is not guaranteed for individual JSON objects - use appropriate locking or `CSimpleJsonDatabase` for concurrent access
 - Performance comparison tests against external libraries are available when enabled

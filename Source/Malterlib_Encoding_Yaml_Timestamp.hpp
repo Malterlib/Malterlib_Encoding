@@ -41,22 +41,97 @@ namespace NMib::NEncoding::NYaml
 		o_String.f_AddString(pWrite, Buffer + _Width - pWrite);
 	}
 
+	constexpr umint gc_YamlExactDecimals = 19; // Sufficient to distinguish adjacent CTime fractions
+
+	inline void fg_TrimYamlDecimals(uint64 &o_Decimals, umint &o_nDigits)
+	{
+		while (o_nDigits && o_Decimals % 10 == 0)
+		{
+			o_Decimals /= 10;
+			--o_nDigits;
+		}
+	}
+
+	// For fewer than 19 digits, whole milliseconds must match EJSON $date conversion, which can differ from rounding to the nearest CTime tick.
+	// All 19 digits request ordinary rounding even for a decimal ending in zeros. _Below carries the contribution of later digits.
+	inline uint64 fg_YamlFractionFromDecimals(uint64 _Decimals, umint _nDigits, uint64 _Below = 0)
+	{
+		if (_nDigits < gc_YamlExactDecimals)
+			fg_TrimYamlDecimals(_Decimals, _nDigits);
+
+		constexpr uint64 c_Dividend = NTime::NPrivate::CConst::mc_FractionDividend;
+
+		uint64 Divisor = 1;
+		for (umint iDigit = 0; iDigit < _nDigits; ++iDigit)
+			Divisor *= 10;
+
+		if (_nDigits <= 3)
+			return NTime::CTimeConvert::fs_FromUnixMilliseconds(_Decimals * (1000 / Divisor)).f_GetFractionInt();
+
+		return uint64((uint128(_Decimals) * uint128(c_Dividend) + uint128(_Below) + uint128(Divisor / 2)) / uint128(Divisor));
+	}
+
+	// The rounded fraction can equal mc_FractionDividend. The caller must carry that second into the timestamp.
+	inline uint64 fg_ParseYamlFraction(ch8 const *_pStart, ch8 const *_pEnd)
+	{
+		umint nDigits = _pEnd - _pStart;
+		auto fDecimals = [&](umint _iStart, umint _nDecimals)
+			{
+				uint64 Decimals = 0;
+				for (umint iDigit = _iStart; iDigit < _iStart + _nDecimals; ++iDigit)
+					Decimals = Decimals * 10 + (iDigit < nDigits ? uint64(_pStart[iDigit] - '0') : 0);
+
+				return Decimals;
+			}
+		;
+
+		// Work from the least significant group. Each division keeps the carry needed by the next group, with rounding deferred to the first group.
+		uint64 Below = 0;
+		for (umint iGroup = nDigits ? (nDigits - 1) / gc_YamlExactDecimals : 0; iGroup; --iGroup)
+		{
+			uint128 Fractions = uint128(fDecimals(iGroup * gc_YamlExactDecimals, gc_YamlExactDecimals)) * uint128(NTime::NPrivate::CConst::mc_FractionDividend);
+			Below = uint64((Fractions + uint128(Below)) / uint128(uint64(10'000'000'000'000'000'000u)));
+		}
+
+		umint nFirst = fg_Min(nDigits, gc_YamlExactDecimals);
+
+		return fg_YamlFractionFromDecimals(fDecimals(0, nFirst), nFirst, Below);
+	}
+
+	// Try nanosecond precision first. Keep all 19 digits if trimming zeros would select the millisecond conversion and change the time.
 	template <typename tf_CStr>
 	inline void fg_FormatYamlTimestamp(tf_CStr &o_String, NTime::CTime const &_Time)
 	{
-		NTime::CTime RoundedTime = _Time;
-		constexpr uint64 c_Billion = 1'000'000'000;
-		constexpr uint64 c_Divisor = NTime::NPrivate::CConst::mc_FractionDividend / c_Billion;
-		uint64 Fraction = (_Time.f_GetFractionInt() + c_Divisor / 2) / c_Divisor;
-		if (Fraction == 1'000'000'000)
+		constexpr uint64 c_Dividend = NTime::NPrivate::CConst::mc_FractionDividend;
+
+		uint64 Fraction = _Time.f_GetFractionInt();
+		auto fDecimals = [&](uint64 _Scale)
+			{
+				return fg_Min(uint64((uint128(Fraction) * uint128(_Scale) + uint128(c_Dividend / 2)) / uint128(c_Dividend)), _Scale - 1);
+			}
+		;
+
+		umint nDigits = 9;
+		uint64 Decimals = fDecimals(1'000'000'000);
+		fg_TrimYamlDecimals(Decimals, nDigits);
+		if (fg_YamlFractionFromDecimals(Decimals, nDigits) != Fraction)
 		{
-			RoundedTime.f_SetSeconds(_Time.f_GetSeconds() + 1);
-			Fraction = 0;
+			uint64 ExactDecimals = fDecimals(uint64(10'000'000'000'000'000'000u));
+			Decimals = ExactDecimals;
+			nDigits = gc_YamlExactDecimals;
+			fg_TrimYamlDecimals(Decimals, nDigits);
+			if (fg_YamlFractionFromDecimals(Decimals, nDigits) != Fraction)
+			{
+				Decimals = ExactDecimals;
+				nDigits = gc_YamlExactDecimals;
+			}
 		}
 
-		auto DateTime = NTime::CTimeConvert(RoundedTime).f_ExtractDateTime();
+		auto DateTime = NTime::CTimeConvert(_Time).f_ExtractDateTime();
 
-		fg_AppendYamlUnsigned(o_String, DateTime.m_Year);
+		if (DateTime.m_Year < 0)
+			o_String += '-';
+		fg_AppendYamlZeroPaddedUnsigned(o_String, uint64(DateTime.m_Year < 0 ? -DateTime.m_Year : DateTime.m_Year), 4);
 		o_String += '-';
 		fg_AppendYamlZeroPaddedUnsigned(o_String, DateTime.m_Month, 2);
 		o_String += '-';
@@ -68,23 +143,10 @@ namespace NMib::NEncoding::NYaml
 		o_String += ':';
 		fg_AppendYamlZeroPaddedUnsigned(o_String, DateTime.m_Second, 2);
 
-		if (Fraction)
+		if (nDigits)
 		{
-			ch8 FractionString[10];
-			FractionString[9] = 0;
-			for (umint iDigit = 9; iDigit > 0; --iDigit)
-			{
-				FractionString[iDigit - 1] = ch8('0' + (Fraction % 10));
-				Fraction /= 10;
-			}
-
-			auto pEnd = FractionString + 9;
-			while (pEnd > FractionString && pEnd[-1] == '0')
-				--pEnd;
-			*pEnd = 0;
-
 			o_String += '.';
-			o_String += FractionString;
+			fg_AppendYamlZeroPaddedUnsigned(o_String, Decimals, nDigits);
 		}
 
 		o_String += 'Z';
@@ -93,6 +155,7 @@ namespace NMib::NEncoding::NYaml
 
 namespace NMib::NEncoding
 {
+	// Accept negative years and years longer than four digits to cover the range written by fg_FormatYamlTimestamp.
 	inline NTime::CTime fg_ParseYamlTimestamp(NStr::CStr const &_String)
 	{
 		using namespace NYaml;
@@ -110,17 +173,57 @@ namespace NMib::NEncoding
 		int64 OffsetHour = 0;
 		int64 OffsetMinute = 0;
 
-		if (!fg_YamlParseNDigits(pParse, 4, Year) || *pParse++ != '-' || !fg_YamlParseNDigits(pParse, 2, Month) || *pParse++ != '-' || !fg_YamlParseNDigits(pParse, 2, Day))
+		bool bNegativeYear = *pParse == '-';
+		if (bNegativeYear)
+			++pParse;
+
+		if (!fg_YamlParseVariableDigits(pParse, 4, 12, Year) || *pParse++ != '-')
 			DMibError("Invalid YAML timestamp date");
 
+		auto pMonth = pParse;
+		if (!fg_YamlParseVariableDigits(pParse, 1, 2, Month) || *pParse++ != '-' || !fg_YamlParseVariableDigits(pParse, 1, 2, Day))
+			DMibError("Invalid YAML timestamp date");
+
+		// A date without a time requires two digits each for the month and day.
+		if (!*pParse && pParse - pMonth != 5)
+			DMibError("Invalid YAML timestamp date");
+
+		if (bNegativeYear)
+			Year = -Year;
+
+		if (Month < 1 || Month > 12 || Day < 1 || Day > NTime::CTimeConvert::fs_GetDaysInMonth(Year, Month - 1))
+			DMibError("Invalid month or day in YAML timestamp");
+
+		if (Year < NTime::NPrivate::CConst::mc_StartOfTimeYear || Year > NTime::NPrivate::CConst::mc_MaxYear)
+			DMibError("YAML timestamp outside the range of CTime");
+
+		// Shift by one Gregorian cycle so applying the UTC offset and rounding cannot overflow near either end of the CTime range.
+		// Check the adjusted seconds before undoing the shift.
+		auto fCreateTime = [&]
+			{
+				using CConst = NTime::NPrivate::CConst;
+				constexpr uint64 c_CycleSeconds = uint64(400 * 365 + 97) * CConst::mc_SecondsInDay;
+
+				bool bShiftForward = Year < 0;
+				uint64 Seconds = NTime::CTimeConvert::fs_CreateTime(Year + (bShiftForward ? 400 : -400), Month, Day, Hour, Minute, Second).f_GetSeconds();
+				Seconds -= uint64(OffsetSign * (OffsetHour * 60 + OffsetMinute) * 60);
+				Seconds += Fraction / CConst::mc_FractionDividend;
+
+				if (bShiftForward ? Seconds < c_CycleSeconds : Seconds > CConst::mc_EndOfTime - c_CycleSeconds)
+					DMibError("YAML timestamp outside the range of CTime");
+
+				return NTime::CTime::fs_Create(bShiftForward ? Seconds - c_CycleSeconds : Seconds + c_CycleSeconds, Fraction % CConst::mc_FractionDividend);
+			}
+		;
+
 		if (!*pParse)
-			return NTime::CTimeConvert::fs_CreateTime(Year, Month, Day, 0, 0, 0, 0.0);
+			return fCreateTime();
 
 		if (*pParse == 'T' || *pParse == 't')
 			++pParse;
-		else if (*pParse == ' ')
+		else if (*pParse == ' ' || *pParse == '\t')
 		{
-			while (*pParse == ' ')
+			while (*pParse == ' ' || *pParse == '\t')
 				++pParse;
 		}
 		else
@@ -129,29 +232,21 @@ namespace NMib::NEncoding
 		if (!fg_YamlParseVariableDigits(pParse, 1, 2, Hour) || *pParse++ != ':' || !fg_YamlParseNDigits(pParse, 2, Minute) || *pParse++ != ':' || !fg_YamlParseNDigits(pParse, 2, Second))
 			DMibError("Invalid YAML timestamp time");
 
+		if (Hour > 23 || Minute > 59 || Second > 59)
+			DMibError("Invalid hour, minute or second in YAML timestamp");
+
 		if (*pParse == '.')
 		{
 			++pParse;
-			uint64 FractionDecimal = 0;
-			uint64 Divisor = 1;
-			if (*pParse < '0' || *pParse > '9')
-				DMibError("Invalid YAML timestamp fraction");
-			while (*pParse >= '0' && *pParse <= '9')
-			{
-				if (Divisor < constant_uint64(1'000'000'000))
-				{
-					FractionDecimal = FractionDecimal * 10 + uint64(*pParse - '0');
-					Divisor *= 10;
-				}
-				++pParse;
-			}
 
-			uint64 const FractionDivisor = NTime::NPrivate::CConst::mc_FractionDividend / Divisor;
-			uint64 const FractionRemainder = NTime::NPrivate::CConst::mc_FractionDividend % Divisor;
-			Fraction = FractionDecimal * FractionDivisor + FractionDecimal * FractionRemainder / Divisor;
+			auto pDecimals = pParse;
+			while (*pParse >= '0' && *pParse <= '9')
+				++pParse;
+
+			Fraction = fg_ParseYamlFraction(pDecimals, pParse);
 		}
 
-		while (*pParse == ' ')
+		while (*pParse == ' ' || *pParse == '\t')
 			++pParse;
 
 		if (*pParse == 'Z' || *pParse == 'z')
@@ -182,10 +277,7 @@ namespace NMib::NEncoding
 		if (*pParse)
 			DMibError("Unexpected trailing characters after YAML timestamp");
 
-		auto Time = NTime::CTimeConvert::fs_CreateTimeIntFrac(Year, Month, Day, Hour, Minute, Second, Fraction);
-		auto Offset = NTime::CTimeSpanConvert::fs_CreateMinuteSpan(OffsetSign * (OffsetHour * 60 + OffsetMinute));
-
-		return Time - Offset;
+		return fCreateTime();
 	}
 
 	inline NStr::CStr fg_FormatYamlTimestamp(NTime::CTime const &_Time)

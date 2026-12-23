@@ -35,6 +35,14 @@ namespace NMib::NEncoding::NYaml
 		o_String += '\'';
 	}
 
+	inline bool fg_IsYamlPrintable(NStr::CStr const &_Text)
+	{
+		auto pText = reinterpret_cast<uch8 const *>(_Text.f_GetStr());
+		auto pEnd = pText + _Text.f_GetLen();
+
+		return fg_FindYamlUnprintable(pText, pEnd) == pEnd;
+	}
+
 	template <typename tf_CValue>
 	inline bool fg_IsYamlSingleQuotedSafe(tf_CValue const &_Value)
 	{
@@ -42,11 +50,11 @@ namespace NMib::NEncoding::NYaml
 		auto pValueEnd = pValue + _Value.f_GetLen();
 		for (; pValue != pValueEnd; ++pValue)
 		{
-			if (uch8(*pValue) < 0x20 || uch8(*pValue) == 0x7f)
+			if (uch8(*pValue) < 0x20)
 				return false;
 		}
 
-		return true;
+		return fg_IsYamlPrintable(_Value);
 	}
 
 	template <typename tf_CStr, typename tf_CValue>
@@ -58,9 +66,20 @@ namespace NMib::NEncoding::NYaml
 		auto pValueEnd = pValue + _Value.f_GetLen();
 		while (pValue != pValueEnd)
 		{
+			// An invalid UTF-8 byte has no Unicode escape. Preserve it inside quotes as the JSON writer does.
 			auto pValueRangeStart = pValue;
-			while (pValue != pValueEnd && uch8(*pValue) >= 0x20 && uch8(*pValue) != 0x7f && *pValue != '"' && *pValue != '\\')
-				++pValue;
+			umint nBytes = 1;
+			smint Unprintable = -1;
+			for (; pValue != pValueEnd; pValue += nBytes)
+			{
+				nBytes = 1;
+				if (!gc_YamlDoubleQuotedStops.m_rContains[uch8(*pValue)])
+					continue;
+
+				Unprintable = fg_GetYamlUnprintable(pValue, nBytes);
+				if (uch8(*pValue) < 0x80 || (Unprintable >= 0 && Unprintable != gc_YamlInvalidText))
+					break;
+			}
 
 			o_String.f_AddString(pValueRangeStart, pValue - pValueRangeStart);
 
@@ -80,200 +99,36 @@ namespace NMib::NEncoding::NYaml
 			case '\v': o_String += "\\v"; break;
 			case '\f': o_String += "\\f"; break;
 			default:
-				if (uch8(*pValue) < 0x20 || uch8(*pValue) == 0x7f)
-					o_String += typename tf_CStr::CString::CFormat("\\x{nfh,sf0,sj2}") << uch8(*pValue);
+				if (Unprintable > 0xff)
+					o_String += typename tf_CStr::CString::CFormat("\\u{nfh,sf0,sj4}") << uint32(Unprintable);
+				else
+					o_String += typename tf_CStr::CString::CFormat("\\x{nfh,sf0,sj2}") << uint32(Unprintable);
 				break;
 			}
 
-			++pValue;
+			pValue += nBytes;
 		}
 
 		o_String += '"';
 	}
 
-	inline bool fg_IsYamlPlainSafe(NStr::CStr const &_Value)
+	// Return the end of the non-ASCII run, or null if a character requires quoting.
+	inline_never inline ch8 const *fg_SkipYamlNonASCII(ch8 const *_pText)
 	{
-		auto pValue = _Value.f_GetStr();
-		auto Length = _Value.f_GetLen();
-
-		auto fSyntaxSafe = [&]
-			{
-				if (!Length)
-					return false;
-
-				if (pValue[0] == ' ' || pValue[0] == '\t' || pValue[Length - 1] == ' ' || pValue[Length - 1] == '\t')
-					return false;
-
-				if
-				(
-					(Length >= 3 && pValue[0] == '-' && pValue[1] == '-' && pValue[2] == '-' && (Length == 3 || fg_IsYamlSeparation(uch8(pValue[3]))))
-					|| (Length >= 3 && pValue[0] == '.' && pValue[1] == '.' && pValue[2] == '.' && (Length == 3 || fg_IsYamlSeparation(uch8(pValue[3]))))
-				)
-				{
-					return false;
-				}
-
-				switch (pValue[0])
-				{
-				case ',':
-				case '[':
-				case ']':
-				case '{':
-				case '}':
-				case '&':
-				case '*':
-				case '!':
-				case '|':
-				case '>':
-				case '\'':
-				case '"':
-				case '%':
-				case '@':
-				case '`':
-				case '#':
-					return false;
-				case '-':
-				case '?':
-				case ':':
-					if (Length == 1 || fg_IsYamlSeparation(uch8(pValue[1])))
-						return false;
-
-					break;
-				}
-
-				for (auto pValueScan = pValue; pValueScan != pValue + Length; ++pValueScan)
-				{
-					if (uch8(*pValueScan) < 0x20 || uch8(*pValueScan) == 0x7f || *pValueScan == ',' || *pValueScan == '[' || *pValueScan == ']' || *pValueScan == '{' || *pValueScan == '}')
-						return false;
-
-					if (*pValueScan == ':' && (pValueScan + 1 == pValue + Length || fg_IsYamlSeparation(uch8(pValueScan[1]))))
-						return false;
-
-					if (*pValueScan == ' ' && pValueScan + 1 != pValue + Length && pValueScan[1] == '#')
-						return false;
-				}
-
-				return true;
-			}
-		;
-
-		if (!fSyntaxSafe())
-			return false;
-
-		if (Length == 1 && pValue[0] == '~')
-			return false;
-
-		if
-		(
-			Length == 4
-			&&
-			(
-				(pValue[0] == 'n' && pValue[1] == 'u' && pValue[2] == 'l' && pValue[3] == 'l')
-				|| (pValue[0] == 'N' && pValue[1] == 'u' && pValue[2] == 'l' && pValue[3] == 'l')
-				|| (pValue[0] == 'N' && pValue[1] == 'U' && pValue[2] == 'L' && pValue[3] == 'L')
-				|| (pValue[0] == 't' && pValue[1] == 'r' && pValue[2] == 'u' && pValue[3] == 'e')
-				|| (pValue[0] == 'T' && pValue[1] == 'r' && pValue[2] == 'u' && pValue[3] == 'e')
-				|| (pValue[0] == 'T' && pValue[1] == 'R' && pValue[2] == 'U' && pValue[3] == 'E')
-				||
-				(
-					pValue[0] == '.'
-					&&
-					(
-						(pValue[1] == 'i' && pValue[2] == 'n' && pValue[3] == 'f')
-						|| (pValue[1] == 'I' && pValue[2] == 'n' && pValue[3] == 'f')
-						|| (pValue[1] == 'I' && pValue[2] == 'N' && pValue[3] == 'F')
-					)
-				)
-				||
-				(
-					pValue[0] == '.'
-					&&
-					(
-						(pValue[1] == 'n' && pValue[2] == 'a' && pValue[3] == 'n')
-						|| (pValue[1] == 'N' && pValue[2] == 'a' && pValue[3] == 'N')
-						|| (pValue[1] == 'N' && pValue[2] == 'A' && pValue[3] == 'N')
-					)
-				)
-			)
-		)
+		auto pText = _pText;
+		while (uch8(*pText) >= 0x80)
 		{
-			return false;
+			umint nBytes = 0;
+			if (fg_GetYamlUnprintable(pText, nBytes) >= 0)
+				return nullptr;
+
+			pText += nBytes;
 		}
 
-		if
-		(
-			Length == 5
-			&&
-			(
-				(pValue[0] == 'f' && pValue[1] == 'a' && pValue[2] == 'l' && pValue[3] == 's' && pValue[4] == 'e')
-				|| (pValue[0] == 'F' && pValue[1] == 'a' && pValue[2] == 'l' && pValue[3] == 's' && pValue[4] == 'e')
-				|| (pValue[0] == 'F' && pValue[1] == 'A' && pValue[2] == 'L' && pValue[3] == 'S' && pValue[4] == 'E')
-				||
-				(
-					(pValue[0] == '+' || pValue[0] == '-')
-					&& pValue[1] == '.'
-					&&
-					(
-						(pValue[2] == 'i' && pValue[3] == 'n' && pValue[4] == 'f')
-						|| (pValue[2] == 'I' && pValue[3] == 'n' && pValue[4] == 'f')
-						|| (pValue[2] == 'I' && pValue[3] == 'N' && pValue[4] == 'F')
-					)
-				)
-			)
-		)
-		{
-			return false;
-		}
-
-		if (NStr::fg_CharIsNumber(*pValue) || *pValue == '+' || *pValue == '-' || *pValue == '.')
-		{
-			auto pValueEnd = pValue + Length;
-			auto pValueScan = pValue;
-			if (pValueScan != pValueEnd && (*pValueScan == '+' || *pValueScan == '-'))
-				++pValueScan;
-
-			umint nDigits = 0;
-
-			while (pValueScan != pValueEnd && *pValueScan >= '0' && *pValueScan <= '9')
-			{
-				++nDigits;
-				++pValueScan;
-			}
-
-			if (pValueScan != pValueEnd && *pValueScan == '.')
-			{
-				++pValueScan;
-				while (pValueScan != pValueEnd && *pValueScan >= '0' && *pValueScan <= '9')
-				{
-					++nDigits;
-					++pValueScan;
-				}
-			}
-
-			if (pValueScan != pValueEnd && (*pValueScan == 'e' || *pValueScan == 'E') && nDigits)
-			{
-				++pValueScan;
-				if (pValueScan != pValueEnd && (*pValueScan == '+' || *pValueScan == '-'))
-					++pValueScan;
-
-				umint nExponentDigits = 0;
-				while (pValueScan != pValueEnd && *pValueScan >= '0' && *pValueScan <= '9')
-				{
-					++nExponentDigits;
-					++pValueScan;
-				}
-
-				if (!nExponentDigits)
-					nDigits = 0;
-			}
-
-			if (nDigits && pValueScan == pValueEnd)
-				return false;
-		}
-
-		return true;
+		return pText;
 	}
 
+	// Check syntax in both block and flow contexts. Untagged strings also need a check for implicit type conversion.
 	inline bool fg_IsYamlPlainSyntaxSafe(NStr::CStr const &_Value)
 	{
 		auto pValue = _Value.f_GetStr();
@@ -285,14 +140,11 @@ namespace NMib::NEncoding::NYaml
 		if (pValue[0] == ' ' || pValue[0] == '\t' || pValue[Length - 1] == ' ' || pValue[Length - 1] == '\t')
 			return false;
 
-		if
-		(
-			(Length >= 3 && pValue[0] == '-' && pValue[1] == '-' && pValue[2] == '-' && (Length == 3 || fg_IsYamlSeparation(uch8(pValue[3]))))
-			|| (Length >= 3 && pValue[0] == '.' && pValue[1] == '.' && pValue[2] == '.' && (Length == 3 || fg_IsYamlSeparation(uch8(pValue[3]))))
-		)
-		{
-			return false;
-		}
+		auto fIsMarker = [&]
+			{
+				return Length >= 3 && pValue[1] == pValue[0] && pValue[2] == pValue[0] && fg_IsYamlSeparation(uch8(pValue[3]));
+			}
+		;
 
 		switch (pValue[0])
 		{
@@ -316,74 +168,176 @@ namespace NMib::NEncoding::NYaml
 		case '-':
 		case '?':
 		case ':':
-			if (Length == 1 || fg_IsYamlSeparation(uch8(pValue[1])))
+			if (Length == 1 || fg_IsYamlSeparation(uch8(pValue[1])) || (pValue[0] == '-' && fIsMarker()))
+				return false;
+			break;
+		case '.':
+			if (fIsMarker())
 				return false;
 			break;
 		}
 
-		for (auto pValueScan = pValue; *pValueScan; ++pValueScan)
+		for (auto pValueScan = pValue;; ++pValueScan)
 		{
-			if (uch8(*pValueScan) < 0x20 || uch8(*pValueScan) == 0x7f || *pValueScan == ',' || *pValueScan == '[' || *pValueScan == ']' || *pValueScan == '{' || *pValueScan == '}')
-				return false;
+			while (!gc_YamlPlainTextStops.m_rContains[uch8(*pValueScan)])
+				++pValueScan;
 
-			if (*pValueScan == ':' && fg_IsYamlSeparation(uch8(pValueScan[1])))
-				return false;
+			switch (*pValueScan)
+			{
+			case 0: return pValueScan == pValue + Length; // Route embedded nulls to the quoted writer for error reporting.
+			case ':':
+				if (fg_IsYamlSeparation(uch8(pValueScan[1])))
+					return false;
+				break;
+			case ' ':
+				if (pValueScan[1] == '#')
+					return false;
+				break;
+			default:
+				if (uch8(*pValueScan) < 0x80)
+					return false;
 
-			if (*pValueScan == ' ' && pValueScan[1] == '#')
-				return false;
+				pValueScan = fg_SkipYamlNonASCII(pValueScan);
+				if (!pValueScan)
+					return false;
+
+				--pValueScan;
+
+				break;
+			}
 		}
-
-		return true;
 	}
 
-	template <typename tf_CStr, typename tf_CValue, typename tf_CYaml>
-	void fg_GenerateYamlStyledScalarString(tf_CStr &o_String, tf_CValue const &_Value, tf_CYaml const &_Yaml)
+	inline bool fg_IsYamlPlainSafe(NStr::CStr const &_Value)
 	{
-		if (_Yaml.f_ScalarStyle() == EYamlScalarStyle_SingleQuoted && fg_IsYamlSingleQuotedSafe(_Value))
-			fg_GenerateYamlSingleQuotedString(o_String, _Value);
-		else if (_Yaml.f_ScalarStyle() == EYamlScalarStyle_DoubleQuoted)
-			fg_GenerateYamlQuotedString(o_String, _Value);
-		else
-			o_String += _Value;
+		return fg_IsYamlPlainSyntaxSafe(_Value) && fg_GetYamlPlainKind(_Value.f_GetStr(), _Value.f_GetLen()) == EYamlPlainKind::mc_String;
+	}
+
+	template <typename tf_CJson>
+	inline_always bool fg_HasYamlStringMetadata(tf_CJson const &_Value)
+	{
+		return bool(_Value.f_Yaml().f_MetadataSlots().m_pStringMetadata);
+	}
+
+	template <typename tf_CObjectEntry>
+	inline_always bool fg_HasYamlKeyStringMetadata(tf_CObjectEntry const &_Entry)
+	{
+		return bool(_Entry.f_KeyYaml().f_MetadataSlots().m_pStringMetadata);
 	}
 
 	template <typename t_CJson>
 	struct TCYamlGenerationAnchor
 	{
-		NStr::CStr m_Name;
 		t_CJson m_Value;
-		umint m_Position = 0;
+		NStr::CStr m_KeyText;
+		umint m_nDefinitions = 0;
+		umint m_nDepth = 0;           // Maximum collection depth within the anchored value
+		bool m_bWritten = false;
+		bool m_bKey = false;
+		bool m_bValueUnknown = false; // Only key aliases are safe when the tag and plain text may resolve to a different value.
 	};
 
 	template <typename t_CJson>
 	struct TCYamlGenerationState
 	{
-		NContainer::TCMap<NStr::CStr, NContainer::TCVector<TCYamlGenerationAnchor<t_CJson>>> m_Anchors;
+		NContainer::TCMap<NStr::CStr, TCYamlGenerationAnchor<t_CJson>> m_Anchors;
 		NContainer::TCMap<NStr::CStr, NStr::CStr> const *m_pDocumentTagHandles = nullptr;
-		umint m_Position = 0;
+		umint m_nIndentWidth = 0; // Spaces per block level
+		umint m_nFlowIndent = 0;  // Absolute indentation in spaces for flow continuation lines
+		umint m_nDepth = 0;       // Number of enclosing collections
+		umint m_nMaxDepth = 0;    // Nesting limit of the corresponding parser
+		bool m_bAllowFlowStyle = true;
+		EYamlBlockEnd m_BlockEnd = EYamlBlockEnd::mc_Other;
 	};
 
-	template <typename tf_CJson, typename tf_CValue>
-	void fg_AddYamlGenerationAnchor(TCYamlGenerationState<tf_CJson> &o_State, NStr::CStr const &_Name, tf_CValue const &_Value, umint _Position)
+	template <typename tf_CGenerationState>
+	inline_always void fg_CheckYamlGenerationDepth(tf_CGenerationState const &_State, umint _nDepth)
 	{
-		auto &Anchors = o_State.m_Anchors[_Name];
-		auto &Anchor = Anchors.f_Insert();
-		Anchor.m_Name = _Name;
-		Anchor.m_Value = _Value;
-		Anchor.m_Position = _Position;
+		if (_State.m_nDepth + _nDepth > _State.m_nMaxDepth)
+			DMibError("Cannot write YAML beyond the collection nesting limit");
+	}
+
+	// Keep the returned guard alive until the collection is complete.
+	template <typename tf_CGenerationState>
+	inline_always auto fg_EnterYamlCollectionGeneration(tf_CGenerationState *o_pState)
+	{
+		if (o_pState)
+		{
+			fg_CheckYamlGenerationDepth(*o_pState, 1);
+			++o_pState->m_nDepth;
+		}
+
+		return g_OnScopeExit / [o_pState]
+			{
+				if (o_pState)
+					--o_pState->m_nDepth;
+			}
+		;
+	}
+
+	template <typename tf_CStr, typename tf_CGenerationState>
+	void fg_AddYamlFlowIndent(tf_CStr &o_String, tf_CGenerationState const *_pState)
+	{
+		if (!_pState)
+			return;
+
+		for (umint iSpace = 0; iSpace < _pState->m_nFlowIndent; ++iSpace)
+			o_String += ' ';
 	}
 
 	template <typename tf_CJson>
-	void fg_PrepassYamlGenerationValue(TCYamlGenerationState<tf_CJson> &o_State, tf_CJson const &_Value)
+	void fg_AddYamlGenerationAnchor(TCYamlGenerationState<tf_CJson> &o_State, NStr::CStr const &_Name, tf_CJson const &_Value, umint _nDepth)
 	{
-		umint Position = o_State.m_Position++;
+		auto &Anchor = o_State.m_Anchors[_Name];
+		Anchor.m_Value = _Value;
+		Anchor.m_nDepth = _nDepth;
+		++Anchor.m_nDefinitions;
+	}
+
+	// An alias to a tagged key can use its spelling as a key and its resolved type as a value.
+	template <typename tf_CJson, typename tf_CObjectEntry>
+	inline_never void fg_AddYamlGenerationKeyAnchor(TCYamlGenerationState<tf_CJson> &o_State, tf_CObjectEntry const &_Entry)
+	{
+		auto KeyYaml = _Entry.f_KeyYaml();
+		auto const &Name = _Entry.f_Name();
+		auto const &Tag = KeyYaml.f_TagResolved();
+
+		auto &Anchor = o_State.m_Anchors[KeyYaml.f_Anchor()];
+		Anchor.m_bKey = true;
+		Anchor.m_KeyText = Name;
+		Anchor.m_Value = Name;
+		++Anchor.m_nDefinitions;
+
+		if (Tag.f_IsEmpty() || Tag == NStr::gc_Str<"!">.m_Str || fg_IsYamlCoreSchemaTag(Tag))
+			return;
+
+		Anchor.m_bValueUnknown = KeyYaml.f_ScalarStyle() == EYamlScalarStyle_Plain && fg_GetYamlPlainKind(Name.f_GetStr(), Name.f_GetLen()) != EYamlPlainKind::mc_String;
+		fg_SetYamlUserType(Anchor.m_Value, Tag);
+	}
+
+	template <typename tf_CJson>
+	umint fg_PrepassYamlGenerationChildren(TCYamlGenerationState<tf_CJson> &o_State, tf_CJson const &_Value);
+
+	// Register anchors before emission and return the maximum collection depth relative to this node.
+	template <typename tf_CJson>
+	inline_always umint fg_PrepassYamlGenerationValue(TCYamlGenerationState<tf_CJson> &o_State, tf_CJson const &_Value)
+	{
+		auto Type = _Value.f_Type();
+		bool bScalar = Type == EJsonType_String || Type == EJsonType_Integer || Type == EJsonType_Float || Type == EJsonType_Boolean || Type == EJsonType_Null;
+		umint nDepth = bScalar ? 0 : fg_PrepassYamlGenerationChildren(o_State, _Value);
 
 		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
 		{
 			if (_Value.f_Yaml().f_HasAnchor())
-				fg_AddYamlGenerationAnchor(o_State, _Value.f_Yaml().f_Anchor(), _Value, Position);
+				fg_AddYamlGenerationAnchor(o_State, _Value.f_Yaml().f_Anchor(), _Value, nDepth);
 		}
 
+		return nDepth;
+	}
+
+	template <typename tf_CJson>
+	umint fg_PrepassYamlGenerationChildren(TCYamlGenerationState<tf_CJson> &o_State, tf_CJson const &_Value)
+	{
 		if constexpr
 		(
 			requires
@@ -394,13 +348,10 @@ namespace NMib::NEncoding::NYaml
 		)
 		{
 			if (_Value.f_IsUserType())
-			{
-				fg_PrepassYamlGenerationValue(o_State, fg_GetYamlUserTypeValue(_Value.f_UserType()));
-
-				return;
-			}
+				return fg_PrepassYamlGenerationValue(o_State, fg_GetYamlPayload(_Value.f_UserType()));
 		}
 
+		umint nChildDepth = 0;
 		if (_Value.f_IsObject())
 		{
 			for (auto &Child : _Value.f_Object())
@@ -408,168 +359,79 @@ namespace NMib::NEncoding::NYaml
 				if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
 				{
 					if (Child.f_KeyYaml().f_HasAnchor())
-						fg_AddYamlGenerationAnchor(o_State, Child.f_KeyYaml().f_Anchor(), Child.f_Name(), o_State.m_Position);
+						fg_AddYamlGenerationKeyAnchor(o_State, Child);
 				}
 
-				++o_State.m_Position;
-				fg_PrepassYamlGenerationValue(o_State, Child.f_Value());
+				nChildDepth = fg_Max(nChildDepth, fg_PrepassYamlGenerationValue(o_State, Child.f_Value()));
 			}
 		}
 		else if (_Value.f_IsArray())
 		{
 			for (auto &Child : _Value.f_Array())
-				fg_PrepassYamlGenerationValue(o_State, Child);
+				nChildDepth = fg_Max(nChildDepth, fg_PrepassYamlGenerationValue(o_State, Child));
 		}
+		else
+			return 0;
+
+		return nChildDepth + 1;
 	}
 
 	template <typename tf_CJson>
-	bool fg_ShouldEmitYamlAlias(TCYamlGenerationState<tf_CJson> *o_pState, tf_CJson const &_Value, NStr::CStr const &_Alias)
+	TCYamlGenerationAnchor<tf_CJson> const *fg_FindWrittenYamlAnchor(TCYamlGenerationState<tf_CJson> const &_State, NStr::CStr const &_Alias)
 	{
-		if (!o_pState)
-			return !_Alias.f_IsEmpty();
+		auto const *pAnchor = _State.m_Anchors.f_FindEqual(_Alias);
 
-		umint Position = o_pState->m_Position++;
-		if (_Alias.f_IsEmpty())
-			return false;
+		// An alias binds to the most recent definition. After reordering, a repeated name alone cannot identify the intended anchor.
+		if (!pAnchor || !pAnchor->m_bWritten || pAnchor->m_nDefinitions != 1)
+			return nullptr;
 
-		auto const *pAnchors = o_pState->m_Anchors.f_FindEqual(_Alias);
-		if (!pAnchors)
-			return false;
-
-		TCYamlGenerationAnchor<tf_CJson> const *pFound = nullptr;
-		for (auto const &Anchor : *pAnchors)
-		{
-			if (Anchor.m_Position < Position && (!pFound || Anchor.m_Position > pFound->m_Position))
-				pFound = &Anchor;
-		}
-
-		// yaml-desgin.md requires inlining aliases for redefined anchor names. YAML parsing is last-wins, but after edits/reordering the per-node
-		// alias name alone cannot prove which duplicate definition was intended.
-		if (!pFound || pAnchors->f_GetLen() != 1)
-			return false;
-
-		return _Value == pFound->m_Value;
+		return pAnchor;
 	}
 
 	template <typename tf_CJson>
-	bool fg_ShouldEmitYamlKeyAlias(TCYamlGenerationState<tf_CJson> *o_pState, NStr::CStr const &_Value, NStr::CStr const &_Alias)
+	bool fg_ShouldEmitYamlAlias(TCYamlGenerationState<tf_CJson> const *_pState, tf_CJson const &_Value, NStr::CStr const &_Alias)
 	{
-		if (!o_pState)
+		if (!_pState)
 			return !_Alias.f_IsEmpty();
 
-		if (_Alias.f_IsEmpty())
-			return false;
+		auto const *pAnchor = fg_FindWrittenYamlAnchor(*_pState, _Alias);
 
-		umint Position = o_pState->m_Position++;
-
-		auto const *pAnchors = o_pState->m_Anchors.f_FindEqual(_Alias);
-		if (!pAnchors)
-			return false;
-
-		TCYamlGenerationAnchor<tf_CJson> const *pFound = nullptr;
-		for (auto const &Anchor : *pAnchors)
-		{
-			if (Anchor.m_Position < Position && (!pFound || Anchor.m_Position > pFound->m_Position))
-				pFound = &Anchor;
-		}
-
-		// Keep key aliases aligned with value aliases: duplicate anchor names are emitted inline for data-correct, unambiguous round-trips.
-		if (pAnchors->f_GetLen() != 1)
-			return false;
-
-		return pFound && pFound->m_Value.f_IsString() && _Value == pFound->m_Value.f_String();
+		return pAnchor && !pAnchor->m_bValueUnknown && _Value == pAnchor->m_Value;
 	}
 
-	// The default YAML format uses fixed-point notation, so the buffer must hold more than 300 leading zeros after the decimal point for the smallest positive fp64.
-	// At the default precision of 15 significant digits, the largest finite fp64 rounds to a decimal that the YAML parser reads as infinity.
-	inline NStr::CFStr512 fg_YamlFloatText(fp64 _Value, EJsonDialectFlag _Flags)
+	template <typename tf_CJson>
+	bool fg_ShouldEmitYamlKeyAlias(TCYamlGenerationState<tf_CJson> const *_pState, NStr::CStr const &_Value, NStr::CStr const &_Alias)
 	{
-		if (_Value.f_IsInfinity())
-			return _Value.f_GetSign() < 0 ? "-.inf" : ".inf";
+		if (!_pState)
+			return !_Alias.f_IsEmpty();
 
-		if (_Value.f_IsNan())
-			return ".nan";
+		auto const *pAnchor = fg_FindWrittenYamlAnchor(*_pState, _Alias);
+		if (!pAnchor)
+			return false;
 
-		if (!(_Flags & EJsonDialectFlag_HighPrecisionFloat))
-			return NStr::CFStr512::fs_ToStr(_Value);
+		if (pAnchor->m_bKey)
+			return _Value == pAnchor->m_KeyText;
 
-		return NStr::CFStr512::CFormat("{ffs,fdr}") << _Value;
+		return pAnchor->m_Value.f_IsString() && _Value == pAnchor->m_Value.f_String();
 	}
 
 	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
-	void fg_GenerateYamlNode(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState, bool _bSuppressAlias = false, bool _bEmitComments = true);
+	auto fg_GenerateYamlNode(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState, EYamlFlowComments _Comments = EYamlFlowComments::mc_All)
+		-> void
+	;
 
-	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
-	void fg_GenerateYamlObject(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState);
-
-	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
-	void fg_GenerateYamlUserTypePayload(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState)
+	inline void fg_CheckYamlAnchorName(NStr::CStr const &_Name)
 	{
-		TCYamlGenerationState<tf_CJson> State;
-		umint StartPosition = 0;
+		bool bValid = fg_IsYamlPrintable(_Name);
+		for (auto pName = _Name.f_GetStr(); *pName; ++pName)
+			bValid = bValid && fg_IsYamlAnchorChar(uch8(*pName));
 
-		if (o_pState)
-		{
-			StartPosition = o_pState->m_Position;
-			State.m_Position = StartPosition;
-			State.m_pDocumentTagHandles = o_pState->m_pDocumentTagHandles;
-
-			for (auto const &OuterAnchors : o_pState->m_Anchors)
-			{
-				for (auto const &OuterAnchor : OuterAnchors)
-				{
-					auto &Anchors = State.m_Anchors.f_Insert(OuterAnchor.m_Name);
-					auto &Anchor = Anchors.f_Insert();
-
-					Anchor.m_Name = OuterAnchor.m_Name;
-
-					if constexpr
-					(
-						requires
-						{
-							Anchor.m_Value = OuterAnchor.m_Value;
-						}
-					)
-					{
-						Anchor.m_Value = OuterAnchor.m_Value;
-					}
-					else if constexpr
-					(
-						requires
-						{
-							OuterAnchor.m_Value.f_ToJson();
-						}
-					)
-					{
-						Anchor.m_Value = OuterAnchor.m_Value.f_ToJson();
-					}
-					else
-						Anchor.m_Value = OuterAnchor.m_Value;
-
-					Anchor.m_Position = OuterAnchor.m_Position;
-				}
-			}
-		}
-
-		if (!o_pState)
-			fg_PrepassYamlGenerationValue(State, _Value);
-
-		State.m_Position = StartPosition;
-
-		fg_GenerateYamlNode(o_String, _Value, _Flags, &State);
-
-		if (o_pState)
-			o_pState->m_Position = State.m_Position;
-	}
-
-	template <typename tf_CStr, typename tf_CUserType, typename tf_CGenerationState>
-	void fg_GenerateYamlUserTypeStoredPayload(tf_CStr &o_String, tf_CUserType const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState)
-	{
-		fg_GenerateYamlUserTypePayload(o_String, fg_GetYamlUserTypeValue(_Value), _Flags, o_pState);
+		if (!bValid)
+			DMibError("Invalid character in YAML anchor name");
 	}
 
 	template <typename tf_CStr, typename tf_CYamlMetadata, typename tf_CGenerationState>
-	void fg_GenerateYamlMetadataPrefix(tf_CStr &o_String, tf_CYamlMetadata const &_Yaml, tf_CGenerationState *o_pState, bool _bEmitTag = true, bool _bTrailingSpace = true)
+	void fg_GenerateYamlMetadataPrefix(tf_CStr &o_String, tf_CYamlMetadata const &_Yaml, tf_CGenerationState *o_pState, bool _bEmitTag, bool _bTrailingSpace = true)
 	{
 		bool bEmitTag = _bEmitTag && (!_Yaml.f_TagHandle().f_IsEmpty() || !_Yaml.f_TagResolved().f_IsEmpty());
 		if (bEmitTag)
@@ -597,28 +459,29 @@ namespace NMib::NEncoding::NYaml
 				{
 					auto const &TagSuffix = _Yaml.f_TagSuffix();
 					auto const &TagResolved = _Yaml.f_TagResolved();
-					bUseHandle = Prefix.f_GetLen() + TagSuffix.f_GetLen() == TagResolved.f_GetLen() && TagResolved.f_StartsWith(Prefix) && TagResolved.f_EndsWith(TagSuffix);
+					bUseHandle
+						= !TagSuffix.f_IsEmpty()
+						&& Prefix.f_GetLen() + TagSuffix.f_GetLen() == TagResolved.f_GetLen()
+						&& TagResolved.f_StartsWith(Prefix)
+						&& TagResolved.f_EndsWith(TagSuffix)
+					;
 				}
 			}
 
 			{
 				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
 
-				if (_Yaml.f_TagHandle() == NStr::gc_Str<"!">.m_Str && _Yaml.f_TagSuffix() == _Yaml.f_TagResolved() && !_Yaml.f_TagResolved().f_IsEmpty())
-				{
-					o_String += "!<";
-					o_String += _Yaml.f_TagResolved();
-					o_String += ">";
-				}
-				else if (bUseHandle)
+				if (_Yaml.f_TagResolved() == NStr::gc_Str<"!">.m_Str)
+					o_String += '!';
+				else if (bUseHandle && !(_Yaml.f_TagHandle() == NStr::gc_Str<"!">.m_Str && _Yaml.f_TagSuffix() == _Yaml.f_TagResolved()))
 				{
 					o_String += _Yaml.f_TagHandle();
-					o_String += _Yaml.f_TagSuffix();
+					fg_GenerateYamlTagText(o_String, _Yaml.f_TagSuffix(), false);
 				}
 				else
 				{
 					o_String += "!<";
-					o_String += _Yaml.f_TagResolved();
+					fg_GenerateYamlTagText(o_String, _Yaml.f_TagResolved(), true);
 					o_String += ">";
 				}
 			}
@@ -626,6 +489,14 @@ namespace NMib::NEncoding::NYaml
 
 		if (_Yaml.f_HasAnchor())
 		{
+			if (o_pState)
+			{
+				if (auto pAnchor = o_pState->m_Anchors.f_FindEqual(_Yaml.f_Anchor()))
+					pAnchor->m_bWritten = true;
+			}
+
+			fg_CheckYamlAnchorName(_Yaml.f_Anchor());
+
 			if (bEmitTag)
 				o_String += ' ';
 
@@ -659,23 +530,68 @@ namespace NMib::NEncoding::NYaml
 		return !pPrimaryHandle || *pPrimaryHandle == NStr::gc_Str<"!">.m_Str;
 	}
 
-	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
-	void fg_GenerateYamlUserTypeTag(tf_CStr &o_String, tf_CJson const &_Value, tf_CGenerationState *o_pState)
+	// Use ! or !! only when the document preserves its default meaning. Otherwise write the resolved tag verbatim.
+	template <typename tf_CStr, typename tf_CGenerationState>
+	void fg_GenerateYamlTag(tf_CStr &o_String, NStr::CStr const &_Tag, tf_CGenerationState *o_pState)
 	{
 		auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
 
-		if (_Value.f_UserType().m_Type.f_StartsWith(NStr::gc_Str<"!">.m_Str) && fg_CanGenerateYamlPrimaryTags(o_pState))
-			o_String += _Value.f_UserType().m_Type;
-		else if (fg_CanGenerateYamlPrimaryTags(o_pState) && fg_IsYamlLocalTagSafe(_Value.f_UserType().m_Type))
+		auto fGenerateShorthand = [&](NStr::CStr const &_Handle, NStr::CStr const &_Prefix) -> bool
+			{
+				if (!_Tag.f_StartsWith(_Prefix) || _Tag.f_GetLen() == _Prefix.f_GetLen())
+					return false;
+
+				o_String += _Handle;
+				fg_GenerateYamlTagText(o_String, _Tag.f_Extract(_Prefix.f_GetLen()), false);
+
+				return true;
+			}
+		;
+
+		if (fg_CanGenerateYamlPrimaryTags(o_pState) && fGenerateShorthand(NStr::gc_Str<"!">.m_Str, NStr::gc_Str<"!">.m_Str))
+			return;
+
+		if (fg_CanGenerateYamlCoreTags(o_pState) && fGenerateShorthand(NStr::gc_Str<"!!">.m_Str, NStr::gc_Str<"tag:yaml.org,2002:">.m_Str))
+			return;
+
+		o_String += "!<";
+		fg_GenerateYamlTagText(o_String, _Tag, true);
+		o_String += '>';
+	}
+
+	// Match fg_GetYamlUserTypeName by adding ! only to names without a colon.
+	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
+	void fg_GenerateYamlUserTypeTag(tf_CStr &o_String, tf_CJson const &_Value, tf_CGenerationState *o_pState)
+	{
+		auto const &Type = _Value.f_UserType().m_Type;
+		if (Type.f_IsEmpty())
+			DMibError("YAML requires a nonempty user type name");
+
+		if (fg_IsYamlCoreSchemaTag(Type))
+			DMibError("The user type name matches a built-in tag in Malterlib's YAML parser");
+
+		fg_GenerateYamlTag(o_String, Type.f_FindChar(':') < 0 ? NStr::gc_Str<"!">.m_Str + Type : Type, o_pState);
+	}
+
+	template <typename tf_CJson>
+	bool fg_ShouldEmitYamlTag(tf_CJson const &_Value);
+
+	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
+	void fg_GenerateYamlUserTypeProperties(tf_CStr &o_String, tf_CJson const &_Value, tf_CGenerationState *o_pState)
+	{
+		if (_Value.f_Yaml().f_HasTag() && fg_ShouldEmitYamlTag(_Value))
 		{
-			o_String += '!';
-			o_String += _Value.f_UserType().m_Type;
+			fg_GenerateYamlMetadataPrefix(o_String, _Value.f_Yaml(), o_pState, true, false);
+
+			return;
 		}
-		else
+
+		fg_GenerateYamlUserTypeTag(o_String, _Value, o_pState);
+
+		if (_Value.f_Yaml().f_HasAnchor())
 		{
-			o_String += "!<";
-			o_String += _Value.f_UserType().m_Type;
-			o_String += '>';
+			o_String += ' ';
+			fg_GenerateYamlMetadataPrefix(o_String, _Value.f_Yaml(), o_pState, false, false);
 		}
 	}
 
@@ -686,9 +602,16 @@ namespace NMib::NEncoding::NYaml
 			return true;
 		else
 		{
+			// Undefined values supply their own tag when written.
+			if (!_Value.f_IsValid())
+				return false;
+
 			auto const &Tag = _Value.f_Yaml().f_TagResolved();
 			if (Tag.f_IsEmpty())
-				return true;
+				return false;
+
+			if (Tag == NStr::gc_Str<"!">.m_Str)
+				return _Value.f_IsString() || _Value.f_IsObject() || _Value.f_IsArray();
 
 			if (Tag == "tag:yaml.org,2002:str")
 				return _Value.f_IsString();
@@ -728,22 +651,45 @@ namespace NMib::NEncoding::NYaml
 				if (Tag == "tag:yaml.org,2002:timestamp")
 					return _Value.f_EType() == EEJsonType_Date && _Value.f_Date().f_IsValid();
 
-				return _Value.f_EType() == EEJsonType_UserType && _Value.f_UserType().m_Type == Tag;
+				return _Value.f_EType() == EEJsonType_UserType && _Value.f_UserType().m_Type == fg_GetYamlUserTypeName(Tag);
 			}
 
-			return true;
+			// Plain JSON represents !!binary and !!timestamp as strings.
+			return _Value.f_IsString() || !fg_IsYamlCoreSchemaTag(Tag);
 		}
 	}
 
-	template <typename tf_CStr, typename tf_CJson>
-	void fg_GenerateYamlNode(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags)
+	inline bool fg_ShouldEmitYamlKeyTag(NStr::CStr const &_Tag)
 	{
-		fg_GenerateYamlNode(o_String, _Value, _Flags, static_cast<TCYamlGenerationState<tf_CJson> *>(nullptr), false, true);
+		return !_Tag.f_IsEmpty() && (_Tag == "tag:yaml.org,2002:str" || !fg_IsYamlCoreSchemaTag(_Tag));
+	}
+
+	template <typename tf_CJson>
+	bool fg_HasYamlProperties(tf_CJson const &_Value)
+	{
+		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+			return _Value.f_Yaml().f_HasAnchor() || (_Value.f_Yaml().f_HasTag() && fg_ShouldEmitYamlTag(_Value));
+		else
+			return false;
+	}
+
+	template <typename tf_CStr, typename tf_CGenerationState>
+	void fg_GenerateYamlCoreTag(tf_CStr &o_String, ch8 const *_pName, tf_CGenerationState *o_pState)
+	{
+		auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
+
+		bool bShorthand = fg_CanGenerateYamlCoreTags(o_pState);
+		o_String += bShorthand ? "!!" : "!<tag:yaml.org,2002:";
+		o_String += _pName;
+		if (!bShorthand)
+			o_String += '>';
 	}
 
 	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
 	void fg_GenerateYamlArray(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState)
 	{
+		auto DepthScope = fg_EnterYamlCollectionGeneration(o_pState);
+
 		o_String += '[';
 
 		bool bFirst = true;
@@ -751,6 +697,17 @@ namespace NMib::NEncoding::NYaml
 		{
 			if (!bFirst)
 				o_String += ", ";
+			else if constexpr
+			(
+				requires
+				{
+					Child.f_Yaml().f_LeadingComment();
+				}
+			)
+			{
+				if (!Child.f_Yaml().f_LeadingComment().f_IsEmpty())
+					o_String += ' ';
+			}
 
 			fg_GenerateYamlNode(o_String, Child, _Flags, o_pState);
 			bFirst = false;
@@ -762,42 +719,203 @@ namespace NMib::NEncoding::NYaml
 	template <typename tf_CStr>
 	void fg_GenerateYamlBlockComment(tf_CStr &o_String, NStr::CStr const &_Comment, umint _Depth, ch8 const *_pPrettySeparator);
 
-	template <typename tf_CYamlView>
-	NStr::CStr const &fg_YamlLeadingCommentForGeneration(tf_CYamlView const &_Yaml)
+	template <typename tf_CStr>
+	void fg_AddYamlPrintableText(tf_CStr &o_String, uch8 const *_pText, uch8 const *_pEnd)
 	{
-		return _Yaml.f_LeadingComment();
+		auto pText = _pText;
+		while (true)
+		{
+			auto pFound = fg_FindYamlUnprintable(pText, _pEnd);
+			o_String.f_AddString(reinterpret_cast<ch8 const *>(pText), pFound - pText);
+			if (pFound == _pEnd)
+				return;
+
+			o_String += "\xef\xbf\xbd";
+
+			umint nBytes = 0;
+			fg_GetYamlUnprintable(reinterpret_cast<ch8 const *>(pFound), nBytes);
+			pText = pFound + nBytes;
+		}
 	}
 
-	template <typename tf_CYamlView>
-	NStr::CStr const &fg_YamlLineCommentForGeneration(tf_CYamlView const &_Yaml)
+	// Comments supplied by callers may lack a leading # on some lines. YAML comments have no escapes, so replace unprintable text with U+FFFD.
+	template <typename tf_CStr>
+	inline_never void fg_AddYamlCommentText(tf_CStr &o_String, ch8 const *_pText, umint _nLen)
 	{
-		return _Yaml.f_LineComment();
+		auto pText = reinterpret_cast<uch8 const *>(_pText);
+		auto pEnd = pText + _nLen;
+		while (true)
+		{
+			auto pLineEnd = pText;
+			while (pLineEnd != pEnd && *pLineEnd != '\r' && *pLineEnd != '\n')
+				++pLineEnd;
+
+			auto pContent = pText;
+			while (pContent != pLineEnd && (*pContent == ' ' || *pContent == '\t'))
+				++pContent;
+
+			if (pContent != pLineEnd && *pContent != '#')
+			{
+				o_String.f_AddString(reinterpret_cast<ch8 const *>(pText), pContent - pText);
+				o_String += "# ";
+				pText = pContent;
+			}
+
+			fg_AddYamlPrintableText(o_String, pText, pLineEnd);
+			if (pLineEnd == pEnd)
+				return;
+
+			o_String += ch8(*pLineEnd);
+			pText = pLineEnd + 1;
+		}
 	}
 
-	template <typename tf_CYamlView>
-	NStr::CStr const &fg_YamlTrailingCommentForGeneration(tf_CYamlView const &_Yaml)
+	inline_never inline NStr::CStr fg_GetYamlCommentOnOneLine(NStr::CStr const &_Comment)
 	{
-		return _Yaml.f_TrailingComment();
+		auto pStart = reinterpret_cast<uch8 const *>(_Comment.f_GetStr());
+		auto pEnd = pStart + _Comment.f_GetLen();
+		fg_TrimYamlStringRange(pStart, pEnd);
+
+		NStr::CStr Comment;
+		{
+			NStr::CStr::CAppender Appender(Comment);
+			for (auto pText = pStart; pText != pEnd; ++pText)
+			{
+				if (*pText == '\r' && pText[1] == '\n')
+					continue;
+
+				Appender += *pText == '\r' || *pText == '\n' ? uch8(' ') : *pText;
+			}
+		}
+
+		return Comment;
 	}
 
 	template <typename tf_CStr, typename tf_CYamlView>
 	void fg_GenerateYamlLineComment(tf_CStr &o_String, tf_CYamlView const &_Yaml)
 	{
 		auto const &LineComment = _Yaml.f_LineComment();
-		if (!LineComment.f_IsEmpty())
+		auto pStart = LineComment.f_GetStr();
+		auto pEnd = pStart + LineComment.f_GetLen();
+		bool bBlank = true;
+		bool bLineBreak = false;
+		for (auto pText = pStart; pText != pEnd; ++pText)
 		{
-			if (LineComment[0] != ' ' && LineComment[0] != '\t')
-				o_String += ' ';
-
-			auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Comment);
-
-			o_String += LineComment;
+			bBlank = bBlank && fg_IsYamlTrimChar(uch8(*pText));
+			bLineBreak = bLineBreak || *pText == '\r' || *pText == '\n';
 		}
+
+		if (bBlank)
+			return;
+
+		if (bLineBreak || (*pStart != ' ' && *pStart != '\t'))
+			o_String += ' ';
+
+		auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Comment);
+
+		// A second comment line could become the first line of a block scalar.
+		if (bLineBreak)
+		{
+			auto OneLine = fg_GetYamlCommentOnOneLine(LineComment);
+			fg_AddYamlCommentText(o_String, OneLine.f_GetStr(), OneLine.f_GetLen());
+		}
+		else
+			fg_AddYamlCommentText(o_String, pStart, pEnd - pStart);
+	}
+
+	// Bound the length of the emitted key, including quotes, properties and possible escapes. Overestimating only adds an explicit key indicator.
+	template <typename tf_CKeyYaml, typename tf_CObjectEntry>
+	inline_never bool fg_IsYamlLongKey(tf_CObjectEntry const &_Entry, tf_CKeyYaml const &_KeyYaml)
+	{
+		umint nCharacters = 2;
+		if constexpr (!NTraits::cIsSame<tf_CKeyYaml, CEmpty>)
+		{
+			umint nTagCharacters = fg_Max(_KeyYaml.f_TagHandle().f_GetLen() + _KeyYaml.f_TagSuffix().f_GetLen() * 3, _KeyYaml.f_TagResolved().f_GetLen() * 3);
+			nCharacters += _KeyYaml.f_Anchor().f_GetLen() + nTagCharacters + 8;
+		}
+
+		for (auto pName = _Entry.f_Name().f_GetStr(); *pName; ++pName)
+		{
+			auto Character = uch8(*pName);
+			bool bEscapedASCII = Character < 0x80 && (gc_YamlDoubleQuotedStops.m_rContains[Character] || Character == '\'');
+			if (bEscapedASCII || Character == 0xc2 || Character == 0xef)
+				nCharacters += 6;
+			else if ((Character & 0xc0) != 0x80)
+				++nCharacters;
+		}
+
+		return nCharacters > gc_YamlImplicitKeyMaxLen;
+	}
+
+	// Even six characters per escaped byte leave a 128-byte name without properties below the implicit key limit.
+	template <typename tf_CJson, typename tf_CObjectEntry, typename tf_CGenerationState>
+	inline_always bool fg_YamlKeyNeedsIndicator(tf_CObjectEntry const &_Entry, tf_CGenerationState const *_pState)
+	{
+		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+		{
+			if (!fg_HasYamlKeyStringMetadata(_Entry))
+				return _Entry.f_Name().f_GetLen() > 128 && fg_IsYamlLongKey(_Entry, CEmpty());
+
+			auto KeyYaml = _Entry.f_KeyYaml();
+			if (!KeyYaml.f_Alias().f_IsEmpty() && fg_ShouldEmitYamlKeyAlias(_pState, _Entry.f_Name(), KeyYaml.f_Alias()))
+				return KeyYaml.f_Alias().f_GetLen() + 2 > gc_YamlImplicitKeyMaxLen; // Include '*' and the space before ':'.
+
+			return (KeyYaml.f_HasTag() || KeyYaml.f_HasAnchor() || _Entry.f_Name().f_GetLen() > 128) && fg_IsYamlLongKey(_Entry, KeyYaml);
+		}
+		else
+			return _Entry.f_Name().f_GetLen() > 128 && fg_IsYamlLongKey(_Entry, CEmpty());
+	}
+
+	// Return true for an alias so the caller separates it from the colon, which would otherwise extend the alias name.
+	template <typename tf_CJson, typename tf_CStr, typename tf_CObjectEntry, typename tf_CGenerationState>
+	bool fg_GenerateYamlKey(tf_CStr &o_String, tf_CObjectEntry const &_Entry, tf_CGenerationState *o_pState)
+	{
+		auto const &Name = _Entry.f_Name();
+		auto Style = EYamlScalarStyle_Unspecified;
+		bool bPlain = false;
+
+		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+		{
+			auto KeyYaml = _Entry.f_KeyYaml();
+			Style = KeyYaml.f_ScalarStyle();
+
+			if (fg_HasYamlKeyStringMetadata(_Entry))
+			{
+				if (!KeyYaml.f_Alias().f_IsEmpty() && fg_ShouldEmitYamlKeyAlias(o_pState, Name, KeyYaml.f_Alias()))
+				{
+					auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
+
+					o_String += '*';
+					o_String += KeyYaml.f_Alias();
+
+					return true;
+				}
+
+				bool bEmitTag = fg_ShouldEmitYamlKeyTag(KeyYaml.f_TagResolved());
+				fg_GenerateYamlMetadataPrefix(o_String, KeyYaml, o_pState, bEmitTag);
+
+				// An emitted key tag suppresses implicit conversion of the key text.
+				bPlain = Style == EYamlScalarStyle_Plain && bEmitTag && fg_IsYamlPlainSyntaxSafe(Name);
+			}
+		}
+
+		auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Key);
+
+		if (Style == EYamlScalarStyle_SingleQuoted && fg_IsYamlSingleQuotedSafe(Name))
+			fg_GenerateYamlSingleQuotedString(o_String, Name);
+		else if (Style != EYamlScalarStyle_DoubleQuoted && (bPlain || fg_IsYamlPlainSafe(Name)))
+			o_String += Name;
+		else
+			fg_GenerateYamlQuotedString(o_String, Name);
+
+		return false;
 	}
 
 	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
 	void fg_GenerateYamlObject(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState)
 	{
+		auto DepthScope = fg_EnterYamlCollectionGeneration(o_pState);
+
 		o_String += '{';
 
 		bool bFirst = true;
@@ -806,377 +924,348 @@ namespace NMib::NEncoding::NYaml
 			if (!bFirst)
 				o_String += ", ";
 
-			bool bConsumedKeyPosition = false;
+			auto Comments = EYamlFlowComments::mc_All;
 			if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
 			{
-				if (!Child.f_KeyYaml().f_LeadingComment().f_IsEmpty() || !Child.f_KeyYaml().f_LineComment().f_IsEmpty())
+				auto const &KeyComment = Child.f_KeyYaml().f_LeadingComment();
+				auto const &KeyLineComment = Child.f_KeyYaml().f_LineComment();
+				if (!KeyComment.f_IsEmpty() || !KeyLineComment.f_IsEmpty())
 				{
 					o_String += '\n';
 
-					if (!Child.f_KeyYaml().f_LeadingComment().f_IsEmpty())
-						fg_GenerateYamlBlockComment(o_String, fg_YamlLeadingCommentForGeneration(Child.f_KeyYaml()), 0, "  ");
+					if (!KeyComment.f_IsEmpty())
+						fg_GenerateYamlBlockComment(o_String, KeyComment, 0, "  ");
 
-					if (!Child.f_KeyYaml().f_LineComment().f_IsEmpty())
-						fg_GenerateYamlBlockComment(o_String, fg_YamlLineCommentForGeneration(Child.f_KeyYaml()), 0, "  ");
-				}
+					if (!KeyLineComment.f_IsEmpty())
+						fg_GenerateYamlBlockComment(o_String, KeyLineComment, 0, "  ");
 
-				bool bEmitKeyAlias = false;
-				if (!Child.f_KeyYaml().f_Alias().f_IsEmpty())
-				{
-					bEmitKeyAlias = fg_ShouldEmitYamlKeyAlias(o_pState, Child.f_Name(), Child.f_KeyYaml().f_Alias());
-					bConsumedKeyPosition = true;
-				}
+					fg_AddYamlFlowIndent(o_String, o_pState);
 
-				if (bEmitKeyAlias)
-				{
-					auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
-
-					o_String += '*';
-					o_String += Child.f_KeyYaml().f_Alias();
-				}
-				else
-				{
-					fg_GenerateYamlMetadataPrefix(o_String, Child.f_KeyYaml(), o_pState);
-
-					bool bTaggedPlainKey = Child.f_KeyYaml().f_ScalarStyle() == EYamlScalarStyle_Plain && Child.f_KeyYaml().f_HasTag();
-
-					auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Key);
-
-					if (Child.f_KeyYaml().f_ScalarStyle() == EYamlScalarStyle_SingleQuoted && fg_IsYamlSingleQuotedSafe(Child.f_Name()))
-						fg_GenerateYamlSingleQuotedString(o_String, Child.f_Name());
-					else if (Child.f_KeyYaml().f_ScalarStyle() == EYamlScalarStyle_DoubleQuoted)
-						fg_GenerateYamlQuotedString(o_String, Child.f_Name());
-					else if (fg_IsYamlPlainSafe(Child.f_Name()) || (bTaggedPlainKey && fg_IsYamlPlainSyntaxSafe(Child.f_Name())))
-						o_String += Child.f_Name();
-					else
-						fg_GenerateYamlQuotedString(o_String, Child.f_Name());
+					// A key and its value can share one leading comment.
+					if (Child.f_Value().f_Yaml().f_LeadingComment() == KeyComment)
+						Comments = EYamlFlowComments::mc_AllButLeading;
 				}
 			}
-			else
-			{
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Key);
 
-				if (fg_IsYamlPlainSafe(Child.f_Name()))
-					o_String += Child.f_Name();
-				else
-					fg_GenerateYamlQuotedString(o_String, Child.f_Name());
-			}
+			if (fg_YamlKeyNeedsIndicator<tf_CJson>(Child, o_pState))
+				o_String += "? ";
+
+			if (fg_GenerateYamlKey<tf_CJson>(o_String, Child, o_pState))
+				o_String += ' ';
 
 			o_String += ": ";
-			if (o_pState && !bConsumedKeyPosition)
-				++o_pState->m_Position;
-
-			fg_GenerateYamlNode(o_String, Child.f_Value(), _Flags, o_pState);
+			fg_GenerateYamlNode(o_String, Child.f_Value(), _Flags, o_pState, Comments);
 			bFirst = false;
 		}
 
 		o_String += '}';
 	}
 
-	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
-	void fg_GenerateYamlNode(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState, bool _bSuppressAlias, bool _bEmitComments)
+	template <typename tf_CText>
+	void fg_AddYamlFiniteFloat(tf_CText &o_Text, fp64 _Value, EJsonDialectFlag _Flags)
 	{
-		bool bInlineAlias = _bSuppressAlias;
-		bool bEmittedYamlTag = false;
-		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+		using CFormatType = typename NStr::TCStringFormatterAll<typename tf_CText::CFormat, fp64>::CFormatType;
+		typename CFormatType::COptionsFloat Options;
+		if (_Flags & EJsonDialectFlag_HighPrecisionFloat)
 		{
-			if (_bEmitComments && !_Value.f_Yaml().f_LeadingComment().f_IsEmpty())
-			{
-				auto const &LeadingComment = fg_YamlLeadingCommentForGeneration(_Value.f_Yaml());
-				{
-					auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Comment);
-
-					o_String += LeadingComment;
-				}
-
-				if (LeadingComment.f_IsEmpty() || (LeadingComment[LeadingComment.f_GetLen() - 1] != '\n' && LeadingComment[LeadingComment.f_GetLen() - 1] != '\r'))
-					o_String += '\n';
-			}
-
-			if (!_bSuppressAlias && !_Value.f_Yaml().f_Alias().f_IsEmpty())
-			{
-				if (fg_ShouldEmitYamlAlias(o_pState, _Value, _Value.f_Yaml().f_Alias()))
-				{
-					if (_Value.f_Yaml().f_HasAnchor() || _Value.f_Yaml().f_HasTag())
-						fg_GenerateYamlMetadataPrefix(o_String, _Value.f_Yaml(), o_pState, fg_ShouldEmitYamlTag(_Value));
-
-					{
-						auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
-
-						o_String += '*';
-						o_String += _Value.f_Yaml().f_Alias();
-					}
-					goto l_EmitComments;
-				}
-
-				bInlineAlias = true;
-			}
-			else if (o_pState && !(_bSuppressAlias && !_Value.f_Yaml().f_Alias().f_IsEmpty()))
-				++o_pState->m_Position;
-
-			bool bEmitYamlTag = fg_ShouldEmitYamlTag(_Value);
-
-			if (!bInlineAlias && ((bEmitYamlTag && _Value.f_Yaml().f_HasTag()) || _Value.f_Yaml().f_HasAnchor()))
-			{
-				bEmittedYamlTag = bEmitYamlTag && _Value.f_Yaml().f_HasTag();
-				fg_GenerateYamlMetadataPrefix(o_String, _Value.f_Yaml(), o_pState, bEmitYamlTag);
-			}
+			Options.m_FloatFormat = CFormatType::COptionsFloat::EFloatFormat_ShortestLowerCase;
+			Options.m_MinDigits = CFormatType::COptionsFloat::mc_MinDigitsRoundTrip;
 		}
+
+		aint nCharacters = o_Text.f_GetLen();
+		CFormatType::fs_AddToStrStatic(o_Text, nCharacters, typename CFormatType::CType(_Value), Options);
+		o_Text.f_SetStrLen(nCharacters);
+	}
+
+	// Fixed-point output may need more than 300 leading fractional zeros. Keep the buffer off the stack of callers formatting other types.
+	inline_never inline NStr::CFStr512 fg_FormatYamlFloat(fp64 _Value, EJsonDialectFlag _Flags)
+	{
+		if (_Value.f_IsInfinity())
+			return _Value.f_GetSign() < 0 ? "-.inf" : ".inf";
+
+		if (_Value.f_IsNan())
+			return ".nan";
+
+		NStr::CFStr512 Text;
+		fg_AddYamlFiniteFloat(Text, _Value, _Flags);
+
+		return Text;
+	}
+
+	// The returned integer text borrows o_Buffer. Unsupported scalar types return an empty view.
+	template <typename tf_CJson>
+	NStr::CStrPtr fg_FormatYamlScalar(ch8 (&o_Buffer)[gc_YamlIntegerMaxLen], tf_CJson const &_Value)
+	{
+		auto fText = [](ch8 const *_pText, umint _nCharacters) -> NStr::CStrPtr
+			{
+				NStr::CStrPtr Text;
+				Text.f_SetConstPtr(_pText, _nCharacters);
+
+				return Text;
+			}
+		;
 
 		switch (_Value.f_Type())
 		{
-		case EJsonType_Null:
-			{
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Constant);
-
-				o_String += NStr::gc_Str<"null">.m_Str;
-			}
-			break;
-		case EJsonType_String:
-			{
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_String);
-
-				if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
-				{
-					if (_Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_SingleQuoted && fg_IsYamlSingleQuotedSafe(_Value.f_String()))
-						fg_GenerateYamlSingleQuotedString(o_String, _Value.f_String());
-					else if
-					(
-						_Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_Plain
-						&& (fg_IsYamlPlainSafe(_Value.f_String()) || (bEmittedYamlTag && fg_IsYamlPlainSyntaxSafe(_Value.f_String())))
-					)
-					{
-						o_String += _Value.f_String();
-					}
-					else
-						fg_GenerateYamlQuotedString(o_String, _Value.f_String());
-				}
-				else
-				{
-					if (fg_IsYamlPlainSafe(_Value.f_String()))
-						o_String += _Value.f_String();
-					else
-						fg_GenerateYamlQuotedString(o_String, _Value.f_String());
-				}
-			}
-			break;
+		case EJsonType_Null: return fText("null", 4);
+		case EJsonType_Boolean: return _Value.f_Boolean() ? fText("true", 4) : fText("false", 5);
 		case EJsonType_Integer:
 			{
-				auto Text = NStr::CFStr32::fs_ToStr(int64(_Value.f_Integer()));
+				int64 Value = _Value.f_Integer();
+				uint64 Magnitude = Value < 0 ? uint64(0) - uint64(Value) : uint64(Value);
 
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Number);
+				auto pEnd = o_Buffer + gc_YamlIntegerMaxLen;
+				auto pWrite = pEnd;
 
-				if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
-					fg_GenerateYamlStyledScalarString(o_String, Text, _Value.f_Yaml());
-				else
-					o_String += Text;
+				// Extract two digits per division to shorten the chain of dependent divisions.
+				while (Magnitude >= 10)
+				{
+					uint32 Digits = uint32(Magnitude % 100);
+					Magnitude /= 100;
+					*--pWrite = ch8('0' + Digits % 10);
+					*--pWrite = ch8('0' + Digits / 10);
+				}
+
+				if (Magnitude || pWrite == pEnd)
+					*--pWrite = ch8('0' + Magnitude);
+
+				if (Value < 0)
+					*--pWrite = '-';
+
+				return fText(pWrite, pEnd - pWrite);
 			}
-			break;
-		case EJsonType_Float:
+		default: return {};
+		}
+	}
+
+	template <typename tf_CStr>
+	void fg_GenerateYamlScalarText(tf_CStr &o_String, NStr::CStr const &_Text, EYamlScalarStyle _Style, bool _bPlain)
+	{
+		if (_Style == EYamlScalarStyle_SingleQuoted && fg_IsYamlSingleQuotedSafe(_Text))
+			fg_GenerateYamlSingleQuotedString(o_String, _Text);
+		else if (!_bPlain || _Style == EYamlScalarStyle_DoubleQuoted)
+			fg_GenerateYamlQuotedString(o_String, _Text);
+		else
+			o_String += _Text;
+	}
+
+	template <typename tf_CStr>
+	inline_never void fg_GenerateYamlFloat(tf_CStr &o_String, fp64 _Value, EJsonDialectFlag _Flags, EYamlScalarStyle _Style, bool _bEmittedTag)
+	{
+		auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Number);
+
+		if constexpr
+		(
+			requires
 			{
-				auto Text = fg_YamlFloatText(_Value.f_Float(), _Flags);
-
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Number);
-
-				if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
-					fg_GenerateYamlStyledScalarString(o_String, Text, _Value.f_Yaml());
-				else
-					o_String += Text;
+				o_String.f_Commit();
 			}
-			break;
+		)
+		{
+			if (!_bEmittedTag && !_Value.f_IsInvalid())
+			{
+				auto Committed = o_String.f_Commit();
+				fg_AddYamlFiniteFloat(Committed.m_String, _Value, _Flags);
+
+				return;
+			}
+		}
+
+		auto Text = fg_FormatYamlFloat(_Value, _Flags);
+		if (_bEmittedTag)
+			fg_GenerateYamlScalarText(o_String, NStr::CStr(Text), _Style, true);
+		else
+			o_String.f_AddString(Text.f_GetStr(), Text.f_GetLen());
+	}
+
+	template <typename tf_CStr, typename tf_CJson>
+	void fg_GenerateYamlString(tf_CStr &o_String, tf_CJson const &_Value, bool _bEmittedTag)
+	{
+		auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_String);
+
+		auto const &Text = _Value.f_String();
+		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+		{
+			auto Style = _Value.f_Yaml().f_ScalarStyle();
+			bool bPlain = false;
+			if (Style == EYamlScalarStyle_Plain)
+			{
+				// A bare ! or !!str prevents implicit conversion even when the plain text looks numeric.
+				auto const &Tag = _Value.f_Yaml().f_TagResolved();
+				bPlain = _bEmittedTag && (Tag == "!" || Tag == "tag:yaml.org,2002:str") ? fg_IsYamlPlainSyntaxSafe(Text) : fg_IsYamlPlainSafe(Text);
+			}
+
+			fg_GenerateYamlScalarText(o_String, Text, Style, bPlain);
+		}
+		else
+			fg_GenerateYamlScalarText(o_String, Text, EYamlScalarStyle_Plain, fg_IsYamlPlainSafe(Text));
+	}
+
+	template <typename tf_CStr, typename tf_CJson, typename tf_CGenerationState>
+	void fg_GenerateYamlNode(tf_CStr &o_String, tf_CJson const &_Value, EJsonDialectFlag _Flags, tf_CGenerationState *o_pState, EYamlFlowComments _Comments)
+	{
+		bool bEmittedTag = false;
+		bool bHasStringMetadata = false;
+		auto Style = EYamlScalarStyle_Unspecified;
+		auto Type = _Value.f_Type();
+
+		// A tag alone can represent a null payload. Keep explicit null text where an empty node would mean undefined.
+		bool bNull = Type == EJsonType_Null;
+		if constexpr
+		(
+			requires
+			{
+				_Value.f_UserType();
+			}
+		)
+		{
+			bNull = bNull || (_Value.f_IsUserType() && _Value.f_UserType().m_Value.f_IsNull());
+		}
+
+		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
+		{
+			Style = _Value.f_Yaml().f_ScalarStyle();
+			bHasStringMetadata = fg_HasYamlStringMetadata(_Value);
+			if (bHasStringMetadata)
+			{
+				auto const &Yaml = _Value.f_Yaml();
+				if (_Comments == EYamlFlowComments::mc_All && !Yaml.f_LeadingComment().f_IsEmpty())
+				{
+					auto const &LeadingComment = Yaml.f_LeadingComment();
+					{
+						auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Comment);
+
+						auto Text = fg_TrimYamlCommentStart(LeadingComment);
+						fg_AddYamlCommentText(o_String, Text.f_GetStr(), Text.f_GetLen());
+					}
+
+					if (!LeadingComment.f_EndsWith("\n") && !LeadingComment.f_EndsWith("\r"))
+						o_String += '\n';
+
+					fg_AddYamlFlowIndent(o_String, o_pState);
+				}
+
+				if (!Yaml.f_Alias().f_IsEmpty())
+				{
+					if (fg_ShouldEmitYamlAlias(o_pState, _Value, Yaml.f_Alias()))
+					{
+						// The parser counts the full depth of the expanded alias at this position.
+						if (o_pState)
+							fg_CheckYamlGenerationDepth(*o_pState, o_pState->m_Anchors.f_FindEqual(Yaml.f_Alias())->m_nDepth);
+
+						{
+							auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
+
+							o_String += '*';
+							o_String += Yaml.f_Alias();
+						}
+						goto l_EmitComments;
+					}
+				}
+				else if (fg_HasYamlProperties(_Value))
+				{
+					bEmittedTag = Yaml.f_HasTag() && fg_ShouldEmitYamlTag(_Value);
+
+					// Quoting a number or boolean without a matching core tag would turn it into a string.
+					if (bEmittedTag && !fg_IsYamlCoreSchemaTag(Yaml.f_TagResolved()))
+						Style = EYamlScalarStyle_Plain;
+
+					bNull = bNull && bEmittedTag && Yaml.f_TagResolved() != "tag:yaml.org,2002:null" && Yaml.f_TagResolved() != gc_YamlUndefinedTag.m_Str;
+					fg_GenerateYamlMetadataPrefix(o_String, Yaml, o_pState, bEmittedTag, !bNull);
+					if (bNull)
+						goto l_EmitComments;
+				}
+			}
+		}
+
+		switch (Type)
+		{
+		case EJsonType_String: fg_GenerateYamlString(o_String, _Value, bEmittedTag); break;
+		case EJsonType_Float: fg_GenerateYamlFloat(o_String, _Value.f_Float(), _Flags, Style, bEmittedTag); break;
+		case EJsonType_Null:
+		case EJsonType_Integer:
 		case EJsonType_Boolean:
 			{
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Constant);
+				ch8 Buffer[gc_YamlIntegerMaxLen];
+				auto Text = fg_FormatYamlScalar(Buffer, _Value);
+				auto ColorScope = fg_YamlColorScope(o_String, Type == EJsonType_Integer ? EYamlColorToken_Number : EYamlColorToken_Constant);
 
-				if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
-					fg_GenerateYamlStyledScalarString(o_String, _Value.f_Boolean() ? NStr::gc_Str<"true">.m_Str : NStr::gc_Str<"false">.m_Str, _Value.f_Yaml());
+				if (bEmittedTag)
+					fg_GenerateYamlScalarText(o_String, NStr::CStr(Text), Style, true);
 				else
-					o_String += _Value.f_Boolean() ? NStr::gc_Str<"true">.m_Str : NStr::gc_Str<"false">.m_Str;
+					o_String.f_AddString(Text.f_GetStr(), Text.f_GetLen());
 			}
+			break;
+		case EJsonType_Invalid:
+			if (!(_Flags & EJsonDialectFlag_AllowUndefined))
+				DMibError("Set EJsonDialectFlag_AllowUndefined to write undefined YAML values");
+
+			fg_GenerateYamlTag(o_String, gc_YamlUndefinedTag.m_Str, o_pState);
+
 			break;
 		case EJsonType_Object: fg_GenerateYamlObject(o_String, _Value.f_Object(), _Flags, o_pState); break;
 		case EJsonType_Array: fg_GenerateYamlArray(o_String, _Value.f_Array(), _Flags, o_pState); break;
 		default:
 			if constexpr
 			(
-				requires (tf_CJson const &_Json)
+				requires
 				{
-					_Json.f_EType();
-					_Json.f_Binary();
+					_Value.f_UserType();
 				}
 			)
 			{
-				if (_Value.f_EType() == EEJsonType_UserType)
+				if (_Value.f_IsUserType())
 				{
-					if (_Value.f_UserType().m_Type.f_StartsWith("tag:yaml.org,2002:"))
-					{
-						if (bEmittedYamlTag)
-						{
-							fg_GenerateYamlUserTypeStoredPayload(o_String, _Value.f_UserType(), _Flags, o_pState);
-							break;
-						}
+					if (!bEmittedTag)
+						fg_GenerateYamlUserTypeTag(o_String, _Value, o_pState);
 
-						auto TagSuffix = _Value.f_UserType().m_Type.f_Extract(sizeof("tag:yaml.org,2002:") - 1);
+					auto const &UserType = _Value.f_UserType();
+					if (!UserType.m_Value.f_IsValid())
+						DMibError("YAML cannot represent an undefined user type payload");
 
-						if
-						(
-							fg_CanGenerateYamlCoreTags(o_pState)
-							&& fg_IsYamlLocalTagSafe(TagSuffix)
-							&& TagSuffix != "str"
-							&& TagSuffix != "int"
-							&& TagSuffix != "float"
-							&& TagSuffix != "bool"
-							&& TagSuffix != "null"
-							&& TagSuffix != "binary"
-							&& TagSuffix != "timestamp"
-							&& TagSuffix != "seq"
-							&& TagSuffix != "map"
-						)
-						{
-							{
-								auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
-
-								o_String += "!!";
-								o_String += TagSuffix;
-							}
-							o_String += ' ';
-							fg_GenerateYamlUserTypeStoredPayload(o_String, _Value.f_UserType(), _Flags, o_pState);
-							break;
-						}
-
-						{
-							auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
-
-							o_String += "!<";
-							o_String += _Value.f_UserType().m_Type;
-							o_String += ">";
-						}
-						o_String += ' ';
-						fg_GenerateYamlUserTypeStoredPayload(o_String, _Value.f_UserType(), _Flags, o_pState);
+					// Write !undefined null explicitly to distinguish it from the empty !undefined node.
+					if (UserType.m_Value.f_IsNull() && UserType.m_Type != "undefined")
 						break;
-					}
 
-					if (!bEmittedYamlTag)
+					if (!bEmittedTag)
+						o_String += ' ';
+
+					fg_GenerateYamlNode(o_String, fg_GetYamlPayload(_Value.f_UserType()), _Flags, o_pState);
+				}
+				else if (_Value.f_IsBinary() || _Value.f_IsDate())
+				{
+					bool bBinary = _Value.f_IsBinary();
+					if (!bEmittedTag)
 					{
-						{
-							auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
-
-							if (_Value.f_UserType().m_Type.f_StartsWith(NStr::gc_Str<"!">.m_Str) && fg_CanGenerateYamlPrimaryTags(o_pState))
-							{
-								if (!fg_IsYamlLocalTagSafe(_Value.f_UserType().m_Type.f_Extract(1)))
-								{
-									o_String += "!<";
-									o_String += _Value.f_UserType().m_Type;
-									o_String += ">";
-								}
-								else
-									o_String += _Value.f_UserType().m_Type;
-							}
-							else if (fg_CanGenerateYamlPrimaryTags(o_pState) && fg_IsYamlLocalTagSafe(_Value.f_UserType().m_Type))
-							{
-								o_String += '!';
-								o_String += _Value.f_UserType().m_Type;
-							}
-							else
-							{
-								o_String += "!<";
-								o_String += _Value.f_UserType().m_Type;
-								o_String += ">";
-							}
-						}
-
+						fg_GenerateYamlCoreTag(o_String, bBinary ? "binary" : "timestamp", o_pState);
 						o_String += ' ';
 					}
 
-					fg_GenerateYamlUserTypeStoredPayload(o_String, _Value.f_UserType(), _Flags, o_pState);
-				}
-				else if (_Value.f_EType() == EEJsonType_Binary)
-				{
-					if (!bEmittedYamlTag)
+					if (bBinary)
 					{
-						{
-							auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
+						auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_String);
 
-							if (fg_CanGenerateYamlCoreTags(o_pState))
-								o_String += "!!binary";
-							else
-								o_String += "!<tag:yaml.org,2002:binary>";
-						}
-						o_String += ' ';
+						auto Text = fg_Base64Encode(_Value.f_Binary());
+						fg_GenerateYamlScalarText(o_String, Text, Style, !Text.f_IsEmpty());
 					}
-
-					auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_String);
-
-					o_String += fg_Base64Encode(_Value.f_Binary());
-				}
-				else if (_Value.f_EType() == EEJsonType_Date)
-				{
-					if (_Value.f_Date().f_IsValid())
+					else if (_Value.f_Date().f_IsValid())
 					{
-						if (!bEmittedYamlTag)
-						{
-							{
-								auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
-
-								if (fg_CanGenerateYamlCoreTags(o_pState))
-									o_String += "!!timestamp";
-								else
-									o_String += "!<tag:yaml.org,2002:timestamp>";
-							}
-							o_String += ' ';
-						}
-
 						auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Number);
 
-						if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
-						{
-							if (_Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_SingleQuoted || _Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_DoubleQuoted)
-							{
-								auto Timestamp = NEncoding::fg_FormatYamlTimestamp(_Value.f_Date());
-								if (_Value.f_Yaml().f_ScalarStyle() == EYamlScalarStyle_SingleQuoted && fg_IsYamlSingleQuotedSafe(Timestamp))
-									fg_GenerateYamlSingleQuotedString(o_String, Timestamp);
-								else
-									fg_GenerateYamlQuotedString(o_String, Timestamp);
-							}
-							else
-								fg_FormatYamlTimestamp(o_String, _Value.f_Date());
-						}
-						else
-							fg_FormatYamlTimestamp(o_String, _Value.f_Date());
+						fg_GenerateYamlScalarText(o_String, NEncoding::fg_FormatYamlTimestamp(_Value.f_Date()), Style, true);
 					}
 					else
 					{
-						if (!bEmittedYamlTag)
-						{
-							{
-								auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Metadata);
-
-								if (fg_CanGenerateYamlCoreTags(o_pState))
-									o_String += "!!timestamp";
-								else
-									o_String += "!<tag:yaml.org,2002:timestamp>";
-							}
-							o_String += ' ';
-						}
-
 						auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Constant);
 
 						o_String += "null";
 					}
 				}
 				else
-				{
-					auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Constant);
-
-					o_String += NStr::gc_Str<"null">.m_Str;
-				}
+					o_String += "null";
 			}
 			else
-			{
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Constant);
-
-				o_String += NStr::gc_Str<"null">.m_Str;
-			}
+				o_String += "null";
 
 			break;
 		}
@@ -1184,20 +1273,22 @@ namespace NMib::NEncoding::NYaml
 	l_EmitComments:
 		if constexpr (tf_CJson::mc_bPreserveYamlMetadata)
 		{
-			if (_bEmitComments && !_Value.f_Yaml().f_LineComment().f_IsEmpty())
+			auto const &Yaml = _Value.f_Yaml();
+			if (bHasStringMetadata && _Comments != EYamlFlowComments::mc_None && (!Yaml.f_LineComment().f_IsEmpty() || !Yaml.f_TrailingComment().f_IsEmpty()))
 			{
-				fg_GenerateYamlLineComment(o_String, _Value.f_Yaml());
+				fg_GenerateYamlLineComment(o_String, Yaml);
 				o_String += '\n';
-			}
 
-			if (_bEmitComments && !_Value.f_Yaml().f_TrailingComment().f_IsEmpty())
-			{
-				if (_Value.f_Yaml().f_LineComment().f_IsEmpty())
-					o_String += '\n';
+				if (!Yaml.f_TrailingComment().f_IsEmpty())
+				{
+					auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Comment);
 
-				auto ColorScope = fg_YamlColorScope(o_String, EYamlColorToken_Comment);
+					fg_AddYamlCommentText(o_String, Yaml.f_TrailingComment().f_GetStr(), Yaml.f_TrailingComment().f_GetLen());
+					if (!Yaml.f_TrailingComment().f_EndsWith("\n") && !Yaml.f_TrailingComment().f_EndsWith("\r"))
+						o_String += '\n';
+				}
 
-				o_String += fg_YamlTrailingCommentForGeneration(_Value.f_Yaml());
+				fg_AddYamlFlowIndent(o_String, o_pState);
 			}
 		}
 	}

@@ -279,13 +279,13 @@ namespace NMib::NEncoding::NPrivate
 	{
 		NJson::CParseContext::f_ParseKey<tf_CParseContext>(o_Key, o_pParse);
 
-		if (o_Key != CEJsonConstStrings::mc_Escape)
+		if (m_InPlainMemberDepth || o_Key.f_IsEmpty() || o_Key[0] != '$')
 			return;
 
-		if (!m_InEscapeParseDepth.f_IsEmpty() && m_InEscapeParseDepth.f_GetLast() == (m_ObjectArrayParseDepth - 1))
-			return;
-
-		m_InEscapeParseDepth.f_Insert(m_ObjectArrayParseDepth);
+		// Only the complete set of keys identifies a user type or an escaped object.
+		// Keep $value and $escape as plain JSON until f_ParseAfterValue sees the enclosing object.
+		if (o_Key == CEJsonConstStrings::mc_Value || o_Key == CEJsonConstStrings::mc_Escape)
+			m_InPlainMemberDepth = m_ObjectArrayParseDepth;
 	}
 
 	template <typename tf_CParseContext, typename tf_CJson>
@@ -301,8 +301,48 @@ namespace NMib::NEncoding::NPrivate
 	template <typename tf_CParseContext, typename tf_CJson>
 	void CEJsonParseContext::f_ParseAfterValue(tf_CJson &o_Value, uch8 const * &o_pParse)
 	{
+		if (m_InPlainMemberDepth)
+		{
+			if (m_InPlainMemberDepth == m_ObjectArrayParseDepth)
+			{
+				if (m_PlainMemberDepths.f_IsEmpty() || m_PlainMemberDepths.f_GetLast() != m_InPlainMemberDepth)
+					m_PlainMemberDepths.f_Insert(m_InPlainMemberDepth);
+
+				m_InPlainMemberDepth = 0;
+			}
+
+			return;
+		}
+
 		if (!o_Value.f_IsObject())
 			return;
+
+		if (!m_PlainMemberDepths.f_IsEmpty() && m_PlainMemberDepths.f_GetLast() == m_ObjectArrayParseDepth + 1)
+		{
+			m_PlainMemberDepths.f_Remove(m_PlainMemberDepths.f_GetLen() - 1);
+
+			umint nMembers = 0;
+			for (auto iMember = o_Value.f_Object().f_OrderedIterator(); iMember; ++iMember)
+				++nMembers;
+
+			if (nMembers == 1 && o_Value.f_GetMember(CEJsonConstStrings::mc_Escape))
+			{
+				o_Value = tf_CJson::fs_FromJson(fg_Move(o_Value).f_ToJsonNoConvert());
+
+				return;
+			}
+
+			if (nMembers != 2 || !o_Value.f_GetMember(CEJsonConstStrings::mc_Type) || !o_Value.f_GetMember(CEJsonConstStrings::mc_Value))
+			{
+				for (auto iMember = o_Value.f_Object().f_OrderedIterator(); iMember; ++iMember)
+				{
+					if (iMember->f_Name() == CEJsonConstStrings::mc_Value || iMember->f_Name() == CEJsonConstStrings::mc_Escape)
+						iMember->f_Value() = tf_CJson::fs_FromJson(fg_Move(iMember->f_Value()).f_ToJsonNoConvert());
+				}
+
+				return;
+			}
+		}
 
 		auto iMember = o_Value.f_Object().f_OrderedIterator();
 		if (!iMember)
@@ -315,62 +355,8 @@ namespace NMib::NEncoding::NPrivate
 
 		if (!iMember)
 		{
-			if (Name == CEJsonConstStrings::mc_Escape)
+			if (Name == CEJsonConstStrings::mc_Date)
 			{
-				if (m_InEscapeParseDepth.f_IsEmpty())
-					return;
-
-				if (m_InEscapeParseDepth.f_GetLast() != (m_ObjectArrayParseDepth + 1))
-					return;
-
-				m_InEscapeParseDepth.f_Remove(m_InEscapeParseDepth.f_GetLen() - 1);
-
-				if (Value.f_Type() != EJsonType_Object)
-					DMibError("Invalid EJSON: $escape value must be an object");
-
-				TCConditional<tf_CParseContext::mc_bRecordComments, NStr::CStr, CEmpty> ComposedTrivia;
-				if constexpr (tf_CParseContext::mc_bRecordComments)
-					fsp_AppendEntryCommentTrivia(ComposedTrivia, Member);
-
-				auto ValueTemp = fg_Move(Value);
-				tf_CJson SourceValue = fg_Move(o_Value);
-				o_Value = tf_CJson();
-				o_Value = EJsonType_Object;
-
-				if constexpr (tf_CParseContext::mc_bRecordComments)
-					fsp_CopyValueLeadingTrivia(o_Value, SourceValue);
-
-				if constexpr (tf_CParseContext::mc_bRecordComments)
-				{
-					if (ValueTemp.f_Object().f_IsEmpty() && !ValueTemp.f_Trivia().f_Interior().f_IsEmpty())
-						o_Value.f_Trivia().f_SetInterior(ValueTemp.f_Trivia().f_MoveInterior());
-				}
-				for (auto iMember = ValueTemp.f_Object().f_OrderedIterator(); iMember; ++iMember)
-				{
-					auto &DestEntry = o_Value.f_Object().f_CreateMemberEntry(iMember->f_Name());
-					if constexpr (tf_CParseContext::mc_bRecordComments)
-					{
-						if (iMember->f_KeyTrivia().f_IsLeadingSet())
-							DestEntry.f_KeyTrivia().f_SetLeading(fg_TempCopy(iMember->f_KeyTrivia().f_Leading()), iMember->f_KeyTrivia().f_HasLeadingComma());
-						else
-							DestEntry.f_KeyTrivia().f_UnsetLeading();
-						if (iMember->f_KeyTrivia().f_IsTrailingSet())
-							DestEntry.f_KeyTrivia().f_SetTrailing(fg_TempCopy(iMember->f_KeyTrivia().f_Trailing()));
-						else
-							DestEntry.f_KeyTrivia().f_UnsetTrailing();
-					}
-					DestEntry.f_Value() = fg_Move(iMember->f_Value());
-				}
-				if constexpr (tf_CParseContext::mc_bRecordComments)
-					fsp_AppendComposedTriviaToLastObjectValue(o_Value, fg_Move(ComposedTrivia));
-
-				return;
-			}
-			else if (Name == CEJsonConstStrings::mc_Date)
-			{
-				if (!m_InEscapeParseDepth.f_IsEmpty() && m_InEscapeParseDepth.f_GetLast() == m_ObjectArrayParseDepth)
-					return;
-
 				if (Value.f_IsNull())
 				{
 					if constexpr (tf_CParseContext::mc_bRecordComments)
@@ -406,9 +392,6 @@ namespace NMib::NEncoding::NPrivate
 			}
 			else if (Name == CEJsonConstStrings::mc_Binary)
 			{
-				if (!m_InEscapeParseDepth.f_IsEmpty() && m_InEscapeParseDepth.f_GetLast() == m_ObjectArrayParseDepth)
-					return;
-
 				if (Value.f_Type() != EJsonType_String)
 					DMibError("Invalid EJSON: $binary value must be a string");
 
@@ -430,9 +413,6 @@ namespace NMib::NEncoding::NPrivate
 		}
 		else
 		{
-			if (!m_InEscapeParseDepth.f_IsEmpty() && m_InEscapeParseDepth.f_GetLast() == m_ObjectArrayParseDepth)
-				return;
-
 			if
 			(
 				(Name == CEJsonConstStrings::mc_Type && iMember->f_Name() == CEJsonConstStrings::mc_Value)
@@ -508,39 +488,6 @@ namespace NMib::NEncoding::NPrivate
 			o_Value.f_Trivia().f_SetInterior(fg_Move(_Trivia));
 		else
 			o_Value.f_Trivia().f_UnsetInterior();
-	}
-
-	template <typename tf_CJson>
-	void CEJsonParseContext::fsp_AppendComposedTriviaToLastObjectValue(tf_CJson &o_Value, NStr::CStr &&_Trivia)
-	{
-		if (_Trivia.f_IsEmpty())
-			return;
-
-		auto iLast = o_Value.f_Object().f_OrderedIterator();
-		if (!iLast)
-		{
-			o_Value.f_Trivia().f_SetInterior(fg_Move(_Trivia));
-			return;
-		}
-
-		while (true)
-		{
-			auto iNext = iLast;
-			++iNext;
-			if (!iNext)
-				break;
-			iLast = iNext;
-		}
-
-		auto &LastValue = iLast->f_Value();
-
-		NStr::CStr Trailing = LastValue.f_Trivia().f_Trailing();
-		if (fsp_HasComment(Trailing) || fsp_HasLineTerminator(Trailing))
-			Trailing += _Trivia;
-		else
-			Trailing = fg_Move(_Trivia);
-
-		LastValue.f_Trivia().f_SetTrailing(fg_Move(Trailing), LastValue.f_Trivia().f_HasTrailingComma());
 	}
 
 	template <typename tf_CParseContext, typename tf_CJson, typename tf_CGeneratedValue>

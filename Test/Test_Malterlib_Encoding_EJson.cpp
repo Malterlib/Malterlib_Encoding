@@ -855,6 +855,89 @@ namespace
 				fTestTimeConversion(NTime::CTime::fs_Create(constant_int64(237148623722908912), constant_uint64(7627728670263725056)));
 			}
 		};
+		DMibTestSuite("UserTypePayloads")
+		{
+			auto fCheck = [&]<typename tf_CEJson>(NStr::CStr const &_Case, tf_CEJson const &_Empty, NStr::CStr const &_Payload)
+				{
+					DMibTestPath(_Case);
+					using CPlainJson = decltype(_Empty.f_ToJson());
+
+					NStr::CStr Text = "{\"$type\":\"t\",\"$value\":" + _Payload + "}";
+					auto Value = tf_CEJson::fs_FromString(Text);
+					DMibExpect(Value.f_IsUserType(), ==, true);
+					DMibExpect(Value.f_UserType().m_Value, ==, CPlainJson::fs_FromString(_Payload));
+					DMibExpect(Value.f_ToString(nullptr), ==, Text);
+					DMibExpect(Value, ==, tf_CEJson::fs_FromJson(CPlainJson::fs_FromString(Text)));
+				}
+			;
+
+			auto fCheckBoth = [&](NStr::CStr const &_Case, NStr::CStr const &_Payload)
+				{
+					fCheck(_Case, CEJsonOrdered(), _Payload);
+					fCheck(_Case + "Sorted", CEJsonSorted(), _Payload);
+				}
+			;
+
+			fCheckBoth("Date", "{\"$date\":5}");
+			fCheckBoth("NestedDate", "{\"a\":[{\"$date\":5}]}");
+			fCheckBoth("Binary", "{\"$binary\":\"AAEC\"}");
+			fCheckBoth("UserType", "{\"$type\":\"u\",\"$value\":{\"$date\":5}}");
+			fCheckBoth("Escaped", "{\"$escape\":{\"$date\":5}}");
+			fCheckBoth("Plain", "{\"a\":1,\"b\":[true,null,\"c\"]}");
+
+			// These payloads are valid JSON even where EJSON decoding would reject them or change their contents.
+			fCheckBoth("UnpaddedBinary", "{\"$binary\":\"YQ\"}");
+			fCheckBoth("NonCanonicalBinary", "{\"$binary\":\"YR==\"}");
+			fCheckBoth("NestedInvalidBinary", "{\"a\":[{\"$binary\":\"?\"}]}");
+			fCheckBoth("NotADate", "{\"$date\":\"x\"}");
+			fCheckBoth("NotABinary", "{\"$binary\":1}");
+			fCheckBoth("NotAUserType", "{\"$type\":1,\"$value\":2}");
+			fCheckBoth("NotAnEscape", "{\"$escape\":1}");
+			fCheckBoth("NeedlessEscape", "{\"$escape\":{\"a\":1}}");
+			fCheckBoth("NestedEscape", "{\"$escape\":{\"$escape\":{\"$date\":5}}}");
+			fCheckBoth("NestedUserType", "{\"$type\":\"u\",\"$value\":{\"$type\":\"v\",\"$value\":{\"$binary\":\"YQ\"}}}");
+			fCheck("ReversedUserType", CEJsonOrdered(), "{\"$value\":{\"$date\":5},\"$type\":\"u\"}");
+
+			auto fCheckValue = [&]<typename tf_CEJson>(NStr::CStr const &_Case, tf_CEJson const &_Empty, NStr::CStr const &_Text)
+				{
+					DMibTestPath(_Case);
+					using CPlainJson = decltype(_Empty.f_ToJson());
+
+					auto Value = tf_CEJson::fs_FromString(_Text);
+					DMibExpect(Value, ==, tf_CEJson::fs_FromJson(CPlainJson::fs_FromString(_Text)));
+					DMibExpect(tf_CEJson::fs_FromString(Value.f_ToString(nullptr)), ==, Value);
+				}
+			;
+
+			auto fCheckValueBoth = [&](NStr::CStr const &_Case, NStr::CStr const &_Text)
+				{
+					fCheckValue(_Case, CEJsonOrdered(), _Text);
+					fCheckValue(_Case + "Sorted", CEJsonSorted(), _Text);
+				}
+			;
+
+			fCheckValueBoth("ReversedMembers", "{\"$value\":{\"$date\":5},\"$type\":\"t\"}");
+			fCheckValueBoth("OnlyValue", "{\"$value\":{\"$date\":5}}");
+			fCheckValueBoth("ThreeMembers", "{\"$type\":\"t\",\"$value\":{\"$date\":5},\"a\":{\"$date\":6}}");
+			fCheckValueBoth("OtherMember", "{\"a\":\"t\",\"$value\":[{\"$binary\":\"AAEC\"},{\"$value\":{\"$date\":5}}]}");
+			fCheckValueBoth("EscapedObject", "{\"$escape\":{\"$type\":\"t\",\"$value\":{\"$date\":5}}}");
+			fCheckValueBoth("EscapeInValue", "{\"$value\":{\"$escape\":{\"$date\":5}},\"b\":{\"$escape\":{\"$date\":6}}}");
+			fCheckValueBoth("EscapeWithOtherMembers", "[{\"$escape\":{\"$date\":5},\"b\":1},{\"$date\":6},{\"$escape\":{\"$date\":7}}]");
+			fCheckValueBoth("EscapeAndValue", "{\"$escape\":{\"$date\":5},\"$value\":{\"$date\":6}}");
+			fCheckValueBoth("AfterUserType", "[{\"$type\":\"t\",\"$value\":{\"$date\":5}},{\"$date\":6},{\"$escape\":{\"$date\":7}}]");
+			DMibExpect(CEJsonSorted::fs_FromString("{\"$value\":{\"$date\":5}}")["$value"].f_IsDate(), ==, true);
+			DMibExpectExceptionType(CEJsonSorted::fs_FromString("{\"$value\":{\"$date\":\"x\"}}"), NException::CException);
+
+			for (NStr::CStr const &Text : {"{\"$value\": /* a */ {\"b\": 1 /* c */}, /* d */ \"e\": 2}", "{\"$type\": \"t\", \"$value\": {/* a */ \"$date\": 5 /* c */}}"})
+			{
+				DMibTestPath(Text);
+				auto Value = CEJsonOrderedWithComments::fs_FromStringJsonC(Text);
+				auto Written = Value.f_ToStringJsonC(nullptr);
+				DMibExpect(Written.f_Find("/* a */"), >=, 0)(Written);
+				DMibExpect(Written.f_Find("/* c */"), >=, 0)(Written);
+				DMibExpect(CEJsonOrderedWithComments::fs_FromStringJsonC(Written).f_ToStringJsonC(nullptr), ==, Written);
+			}
+		};
 		DMibTestSuite("JsonNoConvert")
 		{
 			auto Json = CJsonSorted::fs_FromString(fs_GetEJsonTextOrdered());
