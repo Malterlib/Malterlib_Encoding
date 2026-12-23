@@ -246,7 +246,7 @@ namespace NMib::NEncoding
 		void f_SetLen(umint _Len);
 
 		template <typename tf_CType>
-		CValue &f_Insert(tf_CType &&_Value);
+		DMibReturnsPart() CValue &f_Insert(tf_CType &&_Value);
 		DMibReturnsPart() CValue &f_Insert();
 		DMibReturnsPart() CValue const &operator [] (umint _Index) const;
 		DMibReturnsPart() CValue &operator [] (umint _Index);
@@ -371,9 +371,9 @@ namespace NMib::NEncoding
 		t_CJsonValue f_GetMemberValue(NStr::CStr const &_Name, t_CJsonValue const &_Default) const;
 		t_CJsonValue f_GetMemberValue(NStr::CStr const &_Name, t_CJsonValue &&_Default) const;
 		DMibReturnsPart() CObjectEntry &f_CreateMemberEntry(NStr::CStr const &_Name);
-		CObjectEntry &f_CreateMemberEntry(NStr::CStr &&_Name);
+		DMibReturnsPart() CObjectEntry &f_CreateMemberEntry(NStr::CStr &&_Name);
 		DMibReturnsPart() t_CJsonValue &f_CreateMember(NStr::CStr const &_Name);
-		t_CJsonValue &f_CreateMember(NStr::CStr &&_Name);
+		DMibReturnsPart() t_CJsonValue &f_CreateMember(NStr::CStr &&_Name);
 
 		DMibReturnsPart() t_CJsonValue &operator [] (NStr::CStr const &_Name);
 		DMibReturnsPart() t_CJsonValue const &operator [] (NStr::CStr const &_Name) const;
@@ -413,10 +413,10 @@ namespace NMib::NEncoding
 		CSortedDestructiveIterator f_SortedDestructiveIterator() &&;
 
 		// Insert extracted entry (returns existing value if key exists)
-		t_CJsonValue &f_Insert(CObjectEntryHandle &&_Handle);
+		DMibReturnsPart() t_CJsonValue &f_Insert(CObjectEntryHandle &&_Handle);
 
 		// Insert extracted entry, replacing value if key exists
-		t_CJsonValue &f_InsertOrAssign(CObjectEntryHandle &&_Handle);
+		DMibReturnsPart() t_CJsonValue &f_InsertOrAssign(CObjectEntryHandle &&_Handle);
 
 	private:
 		using CJsonValue = t_CJsonValue;
