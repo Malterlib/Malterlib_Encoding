@@ -10,7 +10,7 @@ namespace NMib::NEncoding
 {
 	namespace
 	{
-		constexpr EJsonDialectFlag gc_JsonDialectFlags = EJsonDialectFlag_AllowUndefined | EJsonDialectFlag_AllowInvalidFloat;
+		constexpr EJsonDialectFlag gc_JsonDialectFlags = EJsonDialectFlag_AllowUndefined | EJsonDialectFlag_AllowInvalidFloat | EJsonDialectFlag_HighPrecisionFloat;
 
 		bool fg_IsYamlFile(NStr::CStr const &_FileName)
 		{

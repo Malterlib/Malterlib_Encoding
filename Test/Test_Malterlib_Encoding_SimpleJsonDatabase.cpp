@@ -47,6 +47,8 @@ namespace
 
 			Database.m_Data["Beta"] = 3;
 			Database.m_Data["Gamma"] = true;
+			Database.m_Data["Delta"] = fp64(0.1) + fp64(0.2);
+			Database.m_Data["Undefined"] = CEJsonSortedYaml();
 			co_await Database.f_Save();
 
 			auto SavedText = NFile::CFile::fs_ReadStringFromFile(FilePath, true);
@@ -60,6 +62,9 @@ namespace
 			co_await Reloaded.f_Load();
 			DMibExpect(Reloaded.m_Data["Beta"].f_Integer(), ==, 3);
 			DMibExpect(Reloaded.m_Data["Gamma"].f_Boolean(), ==, true);
+			DMibExpect(Reloaded.m_Data["Delta"].f_Float(), ==, fp64(0.1) + fp64(0.2));
+			DMibExpect(Reloaded.m_Data.f_GetMember("Undefined") != nullptr, ==, true);
+			DMibExpect(Reloaded.m_Data["Undefined"].f_IsValid(), ==, false);
 			DMibExpect(Reloaded.m_Data["Alpha"].f_Yaml().f_LineComment(), ==, " # inline");
 
 			co_await fg_Move(Reloaded).f_Destroy();
@@ -91,6 +96,8 @@ namespace
 
 			Database.m_Data["Beta"] = 3;
 			Database.m_Data["Gamma"] = true;
+			Database.m_Data["Delta"] = fp64(0.1) + fp64(0.2);
+			Database.m_Data["Undefined"] = CEJsonSortedYaml();
 			co_await Database.f_Save();
 
 			auto SavedText = NFile::CFile::fs_ReadStringFromFile(FilePath, true);
@@ -103,6 +110,9 @@ namespace
 			co_await Reloaded.f_Load();
 			DMibExpect(Reloaded.m_Data["Beta"].f_Integer(), ==, 3);
 			DMibExpect(Reloaded.m_Data["Gamma"].f_Boolean(), ==, true);
+			DMibExpect(Reloaded.m_Data["Delta"].f_Float(), ==, fp64(0.1) + fp64(0.2));
+			DMibExpect(Reloaded.m_Data.f_GetMember("Undefined") != nullptr, ==, true);
+			DMibExpect(Reloaded.m_Data["Undefined"].f_IsValid(), ==, false);
 
 			co_await fg_Move(Reloaded).f_Destroy();
 			co_await fg_Move(Database).f_Destroy();
