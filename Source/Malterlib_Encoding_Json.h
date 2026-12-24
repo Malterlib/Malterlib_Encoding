@@ -231,7 +231,7 @@ namespace NMib::NEncoding
 		DMibReturnsPart() CValue *f_GetMember(NStr::CStr const &_Name, EJsonType _Type);
 		DMibReturnsPart() CValue &operator [] (NStr::CStr const &_Name);
 		DMibReturnsPart() CValue const &operator [] (NStr::CStr const &_Name) const;
-		CValue &operator () (NStr::CStr const &_Name);
+		DMibReturnsPart() CValue &operator () (NStr::CStr const &_Name);
 		bool f_RemoveMember(NStr::CStr const &_Name);
 		CValue f_GetMemberValue(NStr::CStr const &_Name, CValue const &_Default) const;
 		CValue f_GetMemberValue(NStr::CStr const &_Name, CValue &&_Default) const;
@@ -377,7 +377,7 @@ namespace NMib::NEncoding
 
 		DMibReturnsPart() t_CJsonValue &operator [] (NStr::CStr const &_Name);
 		DMibReturnsPart() t_CJsonValue const &operator [] (NStr::CStr const &_Name) const;
-		t_CJsonValue &operator () (NStr::CStr const &_Name);
+		DMibReturnsPart() t_CJsonValue &operator () (NStr::CStr const &_Name);
 
 		bool f_RemoveMember(NStr::CStr const &_Name);
 		void f_RemoveMember(typename CObjects::CIteratorConst &_Iterator)
