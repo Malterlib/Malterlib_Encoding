@@ -13,5 +13,8 @@
 	},
 	"../../External/utf_range": {
 		"Hash": "6e4a702924a7df93b204820b3f30381f8d063863"
+	},
+	"../../External/yaml-test-suite": {
+		"Hash": "6e6c296ae9c9d2d5c4134b4b64d01b29ac19ff6f"
 	}
 }
