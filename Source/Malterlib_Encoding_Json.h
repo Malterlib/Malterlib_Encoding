@@ -199,9 +199,9 @@ namespace NMib::NEncoding
 
 		DMibReturnsPart() NStr::CStr const &f_String() const;
 		DMibReturnsPart() NStr::CStr &f_String();
-		int64 const &f_Integer() const;
+		DMibReturnsPart() int64 const &f_Integer() const;
 		int64 &f_Integer();
-		fp64 const &f_Float() const;
+		DMibReturnsPart() fp64 const &f_Float() const;
 		fp64 &f_Float();
 		bool const &f_Boolean() const;
 		bool &f_Boolean();
@@ -500,9 +500,9 @@ namespace NMib::NEncoding
 		TCJsonOrderedDestructiveIterator &operator = (TCJsonOrderedDestructiveIterator &&_iOther) noexcept;
 
 		explicit operator bool () const;
-		CObjectEntry *f_GetCurrent() const;
-		CObjectEntry *operator -> () const;
-		CObjectEntry &operator * () const;
+		DMibReturnsReachable() CObjectEntry *f_GetCurrent() const;
+		DMibReturnsReachable() CObjectEntry *operator -> () const;
+		DMibReturnsReachable() CObjectEntry &operator * () const;
 
 		void operator ++ ();
 
@@ -541,9 +541,9 @@ namespace NMib::NEncoding
 		TCJsonSortedDestructiveIterator &operator = (TCJsonSortedDestructiveIterator &&_iOther) noexcept;
 
 		explicit operator bool () const;
-		CObjectEntry *f_GetCurrent() const;
-		CObjectEntry *operator -> () const;
-		CObjectEntry &operator * () const;
+		DMibReturnsReachable() CObjectEntry *f_GetCurrent() const;
+		DMibReturnsReachable() CObjectEntry *operator -> () const;
+		DMibReturnsReachable() CObjectEntry &operator * () const;
 		void operator ++ ();
 
 		// Extract current entry and advance iterator

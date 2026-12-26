@@ -16,7 +16,7 @@ namespace NMib::NEncoding
 		NConcurrency::TCUnsafeFuture<void> f_Load(NConcurrency::CBlockingActorCheckout &_BlockingActorCheckout);
 		NConcurrency::TCUnsafeFuture<void> f_Save();
 
-		NStr::CStr const &f_GetFileName() const;
+		DMibReturnsPart() NStr::CStr const &f_GetFileName() const;
 
 		NConcurrency::TCUnsafeFuture<void> f_Destroy() &&;
 

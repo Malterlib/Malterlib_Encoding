@@ -306,11 +306,11 @@ namespace NMib::NEncoding
 		bool f_IsBinary() const;
 		bool f_IsUserType() const;
 
-		NTime::CTime const &f_Date() const;
+		DMibReturnsPart() NTime::CTime const &f_Date() const;
 		NTime::CTime &f_Date();
-		NContainer::CByteVector const &f_Binary() const;
+		DMibReturnsPart() NContainer::CByteVector const &f_Binary() const;
 		NContainer::CByteVector &f_Binary();
-		CUserType const &f_UserType() const;
+		DMibReturnsPart() CUserType const &f_UserType() const;
 		CUserType &f_UserType();
 
 		CJsonType f_ToJson() const &;

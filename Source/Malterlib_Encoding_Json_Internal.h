@@ -11,7 +11,7 @@ namespace NMib::NEncoding::NPrivate
 	{
 		CJsonBoolean() = default;
 		inline_always CJsonBoolean(bool _bValue);
-		inline_always operator bool const & () const;
+		DMibReturnsPart() inline_always operator bool const & () const;
 		inline_always operator bool & ();
 
 		template <typename tf_CStream>
