@@ -203,7 +203,7 @@ namespace NMib::NEncoding
 		int64 &f_Integer();
 		DMibReturnsPart() fp64 const &f_Float() const;
 		fp64 &f_Float();
-		bool const &f_Boolean() const;
+		DMibReturnsPart() bool const &f_Boolean() const;
 		bool &f_Boolean();
 		DMibReturnsPart() CObject const &f_Object() const;
 		DMibReturnsPart() CObject &f_Object();
