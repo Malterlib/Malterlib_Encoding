@@ -309,7 +309,10 @@ namespace NMib::NEncoding::NPrivate
 			if constexpr (mc_bOrdered)
 				this->mp_Name.f_SetUserData(KeyUserData);
 			else
-				const_cast<NStr::CStr &>(f_Name()).f_SetUserData(KeyUserData);
+			{
+				DMibCastsAwayConst auto &Name = f_Name(); // The order of the names doesn't depend on their user data
+				const_cast<NStr::CStr &>(Name).f_SetUserData(KeyUserData);
+			}
 			_Stream >> mp_KeyTrivia;
 		}
 
